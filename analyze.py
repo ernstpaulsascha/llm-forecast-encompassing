@@ -936,83 +936,228 @@ def run_robustness(df: pd.DataFrame, primary_h1: dict[str, Any]) -> dict[str, An
 
 
 def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, seed: int = SEED) -> dict[str, Any]:
-    """E1: Betting returns ($1 stake, Yes at ask, No at 1 - bid, before fees)."""
-    out: dict[str, Any] = {}
+    """
+    E1: 3-way betting profitability comparison ($1 stake, Yes at ask, No at 1 - bid, before fees).
+    Compares on the common valid sample:
+      1. market_price: betting using the market midpoint q
+      2. market:       LLM knowing the market price (p^M)
+      3. blind:        LLM not knowing the market price (p^B)
+    Across four betting rules:
+      - favorite_rule:    bet $1 on Yes if p > 0.5, No if p < 0.5, else abstain
+      - kelly_allocation: stake clip(p) on Yes at ask and 1 - clip(p) on No at 1 - bid
+      - edge_rule:        buy Yes if p > ask, buy No if p < bid, else abstain (Market = cash benchmark)
+      - paper_rule:       buy Yes if p > mid, buy No if p < mid, else abstain (Market = cash benchmark)
+    """
+    common_mask = (
+        valid_mask(df, model_key, "blind")
+        & valid_mask(df, model_key, "market")
+        & df["mid"].notna()
+        & df["bid"].notna()
+        & df["ask"].notna()
+        & (df["ask"] > 0.0)
+        & (df["bid"] < 1.0)
+    )
+    sub = df[common_mask].copy().sort_values(["date", "T_ref", "market_ticker"]).reset_index(drop=True)
+
+    y = sub["y"].to_numpy(dtype=float)
+    bid = sub["bid"].to_numpy(dtype=float)
+    ask = sub["ask"].to_numpy(dtype=float)
+    mid = sub["mid"].to_numpy(dtype=float)
+    p_blind = sub[f"p_blind_{model_key}"].to_numpy(dtype=float)
+    p_market = sub[f"p_market_{model_key}"].to_numpy(dtype=float)
+    dates = sub["date"].to_numpy()
+    groups = pd.factorize(dates)[0]
+    uniq_g = np.unique(groups)
+    G = len(uniq_g)
+    idx_by_g = [np.where(groups == g)[0] for g in uniq_g]
+    uniq_dates_sorted = sorted(sub["date"].unique().tolist())
+
+    # Pre-draw shared cluster-bootstrap indices so paired differences use identical resamples
     rng = np.random.default_rng(seed)
+    boot_rows = [
+        np.concatenate([idx_by_g[g] for g in rng.integers(0, G, size=G)])
+        for _ in range(n_boot)
+    ]
 
-    for cond in ["blind", "market"]:
-        sub = df[valid_mask(df, model_key, cond)].copy()
-        y = sub["y"].to_numpy(dtype=float)
-        p = sub[f"p_{cond}_{model_key}"].to_numpy(dtype=float)
-        bid = sub["bid"].to_numpy(dtype=float)
-        ask = sub["ask"].to_numpy(dtype=float)
-        mid = sub["mid"].to_numpy(dtype=float)
-        dates = sub["date"].to_numpy()
-        groups = pd.factorize(dates)[0]
-        uniq_g = np.unique(groups)
-        G = len(uniq_g)
-        idx_by_g = [np.where(groups == g)[0] for g in uniq_g]
+    strategies_p = {
+        "market_price": mid,
+        "market": p_market,
+        "blind": p_blind,
+    }
+    rules = ["favorite_rule", "kelly_allocation", "edge_rule", "paper_rule"]
 
-        def eval_strategy(ret_per_bet: np.ndarray, bet_mask: np.ndarray, log_ret: np.ndarray | None = None) -> dict[str, Any]:
-            bet_rate = float(np.mean(bet_mask))
-            mean_ret_all = float(np.mean(np.where(bet_mask, ret_per_bet, 0.0)))
-            mean_ret_bet = float(np.mean(ret_per_bet[bet_mask])) if np.any(bet_mask) else float("nan")
-            mean_lr = float(np.mean(log_ret)) if log_ret is not None else None
+    def compute_rule_returns(p: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        if rule == "favorite_rule":
+            buy_yes = p > 0.5
+            buy_no = p < 0.5
+            bet_mask = buy_yes | buy_no
+            ret = np.zeros_like(y)
+            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
+            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
+            return ret, bet_mask, None
+        if rule == "edge_rule":
+            buy_yes = p > ask
+            buy_no = p < bid
+            bet_mask = buy_yes | buy_no
+            ret = np.zeros_like(y)
+            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
+            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
+            return ret, bet_mask, None
+        if rule == "paper_rule":
+            buy_yes = p > mid
+            buy_no = p < mid
+            bet_mask = buy_yes | buy_no
+            ret = np.zeros_like(y)
+            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
+            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
+            return ret, bet_mask, None
+        if rule == "kelly_allocation":
+            pc = clip_prob(p, eps=0.01)
+            wealth = pc * (y / ask) + (1.0 - pc) * ((1.0 - y) / (1.0 - bid))
+            ret = wealth - 1.0
+            log_ret = np.log(np.clip(wealth, 1e-12, None))
+            return ret, np.ones(len(y), dtype=bool), log_ret
+        raise ValueError(f"Unknown rule: {rule}")
 
-            b_ret_bet = np.empty(n_boot)
-            b_ret_all = np.empty(n_boot)
-            b_lr = np.empty(n_boot) if log_ret is not None else None
-            for i in range(n_boot):
-                sg = rng.integers(0, G, size=G)
-                rows = np.concatenate([idx_by_g[g] for g in sg])
-                bm = bet_mask[rows]
-                rb = ret_per_bet[rows]
-                b_ret_all[i] = float(np.mean(np.where(bm, rb, 0.0)))
-                b_ret_bet[i] = float(np.mean(rb[bm])) if np.any(bm) else np.nan
-                if log_ret is not None and b_lr is not None:
-                    b_lr[i] = float(np.mean(log_ret[rows]))
+    def eval_strategy(ret_per_game: np.ndarray, bet_mask: np.ndarray, log_ret: np.ndarray | None = None) -> dict[str, Any]:
+        bet_rate = float(np.mean(bet_mask))
+        n_bets = int(np.sum(bet_mask))
+        total_profit = float(np.sum(ret_per_game))
+        mean_ret_all = float(np.mean(ret_per_game))
+        mean_ret_bet = float(np.mean(ret_per_game[bet_mask])) if n_bets > 0 else float("nan")
+        mean_lr = float(np.mean(log_ret)) if log_ret is not None else None
 
-            res = {
-                "n_games": int(len(y)),
-                "n_bets": int(np.sum(bet_mask)),
-                "bet_rate": bet_rate,
-                "mean_return_per_dollar_staked": mean_ret_bet,
-                "ci_95_return_per_dollar_staked": [float(np.nanquantile(b_ret_bet, 0.025)), float(np.nanquantile(b_ret_bet, 0.975))],
-                "mean_return_per_game": mean_ret_all,
-                "ci_95_return_per_game": [float(np.quantile(b_ret_all, 0.025)), float(np.quantile(b_ret_all, 0.975))],
-            }
-            if mean_lr is not None and b_lr is not None:
-                res["mean_log_return"] = mean_lr
-                res["ci_95_log_return"] = [float(np.quantile(b_lr, 0.025)), float(np.quantile(b_lr, 0.975))]
-            return res
+        # Daily mean return Sharpe ratio across dates
+        daily_means = np.array([float(np.mean(ret_per_game[dates == d])) for d in uniq_dates_sorted], dtype=float)
+        daily_sd = float(np.std(daily_means, ddof=1)) if len(daily_means) > 1 else 0.0
+        daily_sharpe = float(np.mean(daily_means) / daily_sd) if daily_sd > 1e-12 else float("nan")
 
-        # 1. Edge rule: buy Yes if p > ask, buy No if p < bid, else abstain
-        buy_yes_edge = p > ask
-        buy_no_edge = p < bid
-        bet_edge = buy_yes_edge | buy_no_edge
-        ret_edge = np.zeros_like(y)
-        ret_edge[buy_yes_edge] = y[buy_yes_edge] / ask[buy_yes_edge] - 1.0
-        ret_edge[buy_no_edge] = (1.0 - y[buy_no_edge]) / (1.0 - bid[buy_no_edge]) - 1.0
+        b_ret_bet = np.empty(n_boot, dtype=float)
+        b_ret_all = np.empty(n_boot, dtype=float)
+        b_lr = np.empty(n_boot, dtype=float) if log_ret is not None else None
+        for i, rows in enumerate(boot_rows):
+            bm = bet_mask[rows]
+            rb = ret_per_game[rows]
+            b_ret_all[i] = float(np.mean(rb))
+            b_ret_bet[i] = float(np.mean(rb[bm])) if np.any(bm) else np.nan
+            if log_ret is not None and b_lr is not None:
+                b_lr[i] = float(np.mean(log_ret[rows]))
 
-        # 2. Paper's rule: always bet on the side favored relative to midpoint (paying ask / 1-bid)
-        buy_yes_paper = p > mid
-        buy_no_paper = p < mid
-        bet_paper = buy_yes_paper | buy_no_paper
-        ret_paper = np.zeros_like(y)
-        ret_paper[buy_yes_paper] = y[buy_yes_paper] / ask[buy_yes_paper] - 1.0
-        ret_paper[buy_no_paper] = (1.0 - y[buy_no_paper]) / (1.0 - bid[buy_no_paper]) - 1.0
-
-        # 3. Log-utility (Kelly) allocation: stake p on Yes (at ask) and 1-p on No (at 1-bid)
-        pc = clip_prob(p, eps=0.01)
-        wealth_kelly = pc * (y / ask) + (1.0 - pc) * ((1.0 - y) / (1.0 - bid))
-        ret_kelly = wealth_kelly - 1.0
-        log_ret_kelly = np.log(np.clip(wealth_kelly, 1e-12, None))
-
-        out[cond] = {
-            "edge_rule": eval_strategy(ret_edge, bet_edge),
-            "paper_rule": eval_strategy(ret_paper, bet_paper),
-            "kelly_allocation": eval_strategy(ret_kelly, np.ones(len(y), dtype=bool), log_ret=log_ret_kelly),
+        ci_bet = (
+            [float(np.nanquantile(b_ret_bet, 0.025)), float(np.nanquantile(b_ret_bet, 0.975))]
+            if np.any(~np.isnan(b_ret_bet))
+            else [float("nan"), float("nan")]
+        )
+        res = {
+            "n_games": int(len(y)),
+            "n_bets": n_bets,
+            "bet_rate": bet_rate,
+            "total_staked": float(n_bets),
+            "total_profit": total_profit,
+            "mean_return_per_dollar_staked": mean_ret_bet,
+            "ci_95_return_per_dollar_staked": ci_bet,
+            "mean_return_per_game": mean_ret_all,
+            "ci_95_return_per_game": [float(np.quantile(b_ret_all, 0.025)), float(np.quantile(b_ret_all, 0.975))],
+            "daily_sharpe": daily_sharpe,
         }
+        if mean_lr is not None and b_lr is not None:
+            res["mean_log_return"] = mean_lr
+            res["ci_95_log_return"] = [float(np.quantile(b_lr, 0.025)), float(np.quantile(b_lr, 0.975))]
+            res["cumulative_log_return"] = float(np.sum(log_ret))
+        return res
+
+    def compare_pair(r_a: np.ndarray, r_b: np.ndarray) -> dict[str, Any]:
+        diff = r_a - r_b
+        if np.allclose(diff, 0.0):
+            return {
+                "mean_diff": 0.0,
+                "se": 0.0,
+                "z": 0.0,
+                "p_value": 1.0,
+                "ci_95_clustered": [0.0, 0.0],
+                "ci_95_boot": [0.0, 0.0],
+            }
+        ct = cluster_mean_test(diff, dates)
+        b_diff = np.array([float(np.mean(diff[rows])) for rows in boot_rows], dtype=float)
+        return {
+            "mean_diff": ct["mean"],
+            "se": ct["se"],
+            "z": ct["z"],
+            "p_value": ct["p_value"],
+            "ci_95_clustered": [ct["ci_lo"], ct["ci_hi"]],
+            "ci_95_boot": [float(np.quantile(b_diff, 0.025)), float(np.quantile(b_diff, 0.975))],
+        }
+
+    # Compute returns for all (strategy, rule) combinations
+    raw_returns: dict[str, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray | None]]] = {
+        strat: {rule: compute_rule_returns(p, rule) for rule in rules}
+        for strat, p in strategies_p.items()
+    }
+
+    out: dict[str, Any] = {
+        "n_common": int(len(sub)),
+        "n_clusters": int(G),
+        "model_key": model_key,
+    }
+    for strat in ["market_price", "market", "blind"]:
+        out[strat] = {
+            rule: eval_strategy(*raw_returns[strat][rule])
+            for rule in rules
+        }
+
+    # Pairwise 3-way comparisons (on return_per_game, plus log_return for Kelly)
+    pairwise: dict[str, Any] = {}
+    ranking: dict[str, Any] = {}
+    daily_cum_pnl: dict[str, Any] = {"dates": uniq_dates_sorted}
+
+    for rule in rules:
+        r_mkt_p, _, lr_mkt_p = raw_returns["market_price"][rule]
+        r_mkt_l, _, lr_mkt_l = raw_returns["market"][rule]
+        r_blind, _, lr_blind = raw_returns["blind"][rule]
+
+        pw_rule: dict[str, Any] = {
+            "blind_minus_market_price": compare_pair(r_blind, r_mkt_p),
+            "market_llm_minus_market_price": compare_pair(r_mkt_l, r_mkt_p),
+            "market_llm_minus_blind": compare_pair(r_mkt_l, r_blind),
+        }
+        if rule == "kelly_allocation" and lr_mkt_p is not None and lr_mkt_l is not None and lr_blind is not None:
+            pw_rule["log_return"] = {
+                "blind_minus_market_price": compare_pair(lr_blind, lr_mkt_p),
+                "market_llm_minus_market_price": compare_pair(lr_mkt_l, lr_mkt_p),
+                "market_llm_minus_blind": compare_pair(lr_mkt_l, lr_blind),
+            }
+        pairwise[rule] = pw_rule
+
+        # Rank strategies by mean_return_per_game descending
+        ordered = sorted(
+            ["market_price", "market", "blind"],
+            key=lambda s: out[s][rule]["mean_return_per_game"],
+            reverse=True,
+        )
+        ranking[rule] = {
+            "order_by_return_per_game": ordered,
+            "best_strategy": ordered[0],
+            "best_mean_return_per_game": out[ordered[0]][rule]["mean_return_per_game"],
+            "best_total_profit": out[ordered[0]][rule]["total_profit"],
+        }
+        if rule == "kelly_allocation":
+            ordered_lr = sorted(
+                ["market_price", "market", "blind"],
+                key=lambda s: out[s][rule]["mean_log_return"],
+                reverse=True,
+            )
+            ranking[rule]["order_by_log_return"] = ordered_lr
+            ranking[rule]["best_strategy_log_return"] = ordered_lr[0]
+
+        # Daily cumulative P&L ($ on $1/game)
+        daily_cum_pnl[rule] = {}
+        for strat, r_vec in [("market_price", r_mkt_p), ("market", r_mkt_l), ("blind", r_blind)]:
+            daily_sum = [float(np.sum(r_vec[dates == d])) for d in uniq_dates_sorted]
+            daily_cum_pnl[rule][strat] = np.cumsum(daily_sum).tolist()
+
+    out["pairwise_comparisons"] = pairwise
+    out["ranking"] = ranking
+    out["daily_cumulative_pnl"] = daily_cum_pnl
     return out
 
 
@@ -1438,6 +1583,90 @@ def plot_fig5_robustness_and_heterogeneity(
     plt.close(fig)
 
 
+def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
+    """3-way betting profitability comparison: Market Price vs LLM MARKET vs LLM BLIND."""
+    fig, axes = plt.subplots(1, 3, figsize=(16.5, 4.9))
+
+    strategies = [
+        ("market_price", "Market Price ($q$)", "#1f77b4", "o"),
+        ("market", "M1 MARKET ($p^M$)", "#2ca02c", "s"),
+        ("blind", "M1 BLIND ($p^B$)", "#d62728", "^"),
+    ]
+    rule_specs = [
+        ("favorite_rule", "Favorite\n($p > 0.5$)"),
+        ("kelly_allocation", "Kelly\n(log-utility)"),
+        ("edge_rule", "Edge\n($p >$ ask / $<$ bid)"),
+        ("paper_rule", "Paper rule\n($p$ vs mid)"),
+    ]
+
+    # Panel 1: Mean return per game (%) with 95% cluster-bootstrap CIs
+    ax = axes[0]
+    y_base = np.arange(len(rule_specs))[::-1]
+    offsets = [0.22, 0.0, -0.22]
+    ax.axvline(0.0, color="black", ls="--", lw=1.1)
+    for (s_key, s_lbl, color, marker), off in zip(strategies, offsets):
+        means = [100.0 * e1[s_key][r]["mean_return_per_game"] for r, _ in rule_specs]
+        lo = [100.0 * (e1[s_key][r]["mean_return_per_game"] - e1[s_key][r]["ci_95_return_per_game"][0]) for r, _ in rule_specs]
+        hi = [100.0 * (e1[s_key][r]["ci_95_return_per_game"][1] - e1[s_key][r]["mean_return_per_game"]) for r, _ in rule_specs]
+        ax.errorbar(
+            means,
+            y_base + off,
+            xerr=[lo, hi],
+            fmt=marker,
+            color=color,
+            capsize=3.5,
+            lw=1.6,
+            ms=6.5,
+            label=s_lbl,
+        )
+    ax.set_yticks(y_base)
+    ax.set_yticklabels([lbl for _, lbl in rule_specs])
+    ax.set_ylim(-0.85, len(rule_specs) - 0.5)
+    ax.set_xlabel("Mean return per game (%, 95% CI)")
+    ax.set_title("Return per Game Across Rules")
+    ax.legend(loc="upper left", fontsize=8.5, frameon=True)
+
+    # Panel 2 & 3: Cumulative P&L ($ on $1/game) over dates for Favorite rule & Edge rule
+    dates = e1["daily_cumulative_pnl"]["dates"]
+    x_days = np.arange(len(dates))
+    tick_idx = np.linspace(0, len(dates) - 1, 5, dtype=int)
+    tick_lbls = [dates[i][5:] for i in tick_idx]
+    line_styles = {"market_price": "-", "market": "--", "blind": "-"}
+
+    for ax_p, rule, title in [
+        (axes[1], "favorite_rule", "Cumulative P&L: Favorite Rule ($1/game)"),
+        (axes[2], "edge_rule", "Cumulative P&L: Edge Rule ($1/game)"),
+    ]:
+        ax_p.axhline(0.0, color="black", ls=":", lw=1.0)
+        for s_key, s_lbl, color, _ in strategies:
+            cum = e1["daily_cumulative_pnl"][rule][s_key]
+            final_val = cum[-1]
+            sign = "+" if final_val >= 0 else "-"
+            ax_p.plot(
+                x_days,
+                cum,
+                color=color,
+                ls=line_styles[s_key],
+                lw=2.1,
+                label=f"{s_lbl} ({sign}$\\${abs(final_val):.1f}$)",
+            )
+        ax_p.set_xticks(tick_idx)
+        ax_p.set_xticklabels(tick_lbls)
+        ax_p.set_xlabel("Date (Nov 2026)")
+        ax_p.set_ylabel("Cumulative profit ($)")
+        ax_p.set_title(title)
+        ax_p.legend(loc="best", fontsize=8.5, frameon=True)
+
+    fig.suptitle(
+        f"3-Way Betting Profitability: Market Price vs. LLM MARKET vs. LLM BLIND (N = {e1['n_common']:,}, bid/ask before fees)",
+        y=1.02,
+        fontsize=13.5,
+        fontweight="bold",
+    )
+    fig.savefig(fig_dir / "fig6_betting_comparison.png")
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------------
 # Markdown report generator
 # ---------------------------------------------------------------------------
@@ -1592,15 +1821,57 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     # 8. Exploratory E1-E5
     a("## 8. Exploratory Analyses (§9 — No Confirmatory Claims)")
     a("")
-    a("### E1. Betting Returns ($1 stake, Yes at ask, No at 1 − bid, before fees)")
+    a(f"### E1. 3-Way Betting Profitability Comparison ($1 stake, Yes at ask, No at 1 − bid, before fees; common N = {e1['n_common']:,})")
     a("")
-    a("| Condition | Strategy | Bet rate | Mean return / $ staked (95% CI) | Mean return / game (95% CI) | Mean log return (95% CI) |")
-    a("|---|---|---:|---|---|---|")
-    for cond in ["blind", "market"]:
-        for strat, slbl in [("edge_rule", "Edge rule"), ("paper_rule", "Paper's rule"), ("kelly_allocation", "Kelly (log-utility)")]:
-            s = e1[cond][strat]
+    a("| Rule | Strategy | Bet rate | Total P&L ($) | Mean return / $ staked (95% CI) | Mean return / game (95% CI) | Daily Sharpe | Mean log return (95% CI) |")
+    a("|---|---|---:|---:|---|---|---:|---|")
+    strat_labels = [
+        ("market_price", "Market Price ($q$)"),
+        ("market", "M1 MARKET ($p^M$)"),
+        ("blind", "M1 BLIND ($p^B$)"),
+    ]
+    rule_labels = [
+        ("favorite_rule", "Favorite ($p > 0.5$)"),
+        ("kelly_allocation", "Kelly (log-utility)"),
+        ("edge_rule", "Edge ($p >$ ask / $<$ bid)"),
+        ("paper_rule", "Paper's rule ($p$ vs mid)"),
+    ]
+    for r_key, r_lbl in rule_labels:
+        for s_key, s_lbl in strat_labels:
+            s = e1[s_key][r_key]
+            ret_staked_str = (
+                f"{100*s['mean_return_per_dollar_staked']:+.2f}% [{100*s['ci_95_return_per_dollar_staked'][0]:+.2f}%, {100*s['ci_95_return_per_dollar_staked'][1]:+.2f}%]"
+                if not math.isnan(s["mean_return_per_dollar_staked"])
+                else "— (abstain)"
+            )
+            ret_game_str = f"{100*s['mean_return_per_game']:+.2f}% [{100*s['ci_95_return_per_game'][0]:+.2f}%, {100*s['ci_95_return_per_game'][1]:+.2f}%]"
+            sharpe_str = f"{s['daily_sharpe']:+.3f}" if not math.isnan(s["daily_sharpe"]) else "—"
             lr_str = f"{s['mean_log_return']:+.4f} [{s['ci_95_log_return'][0]:+.4f}, {s['ci_95_log_return'][1]:+.4f}]" if "mean_log_return" in s else "—"
-            a(f"| M1 {cond.upper()} | {slbl} | {100*s['bet_rate']:.1f}% | {100*s['mean_return_per_dollar_staked']:+.2f}% [{100*s['ci_95_return_per_dollar_staked'][0]:+.2f}%, {100*s['ci_95_return_per_dollar_staked'][1]:+.2f}%] | {100*s['mean_return_per_game']:+.2f}% [{100*s['ci_95_return_per_game'][0]:+.2f}%, {100*s['ci_95_return_per_game'][1]:+.2f}%] | {lr_str} |")
+            a(f"| {r_lbl} | {s_lbl} | {100*s['bet_rate']:.1f}% | {s['total_profit']:+.2f} | {ret_staked_str} | {ret_game_str} | {sharpe_str} | {lr_str} |")
+    a("")
+    a("**Paired 3-Way Return Differences per Game (CR1 date-clustered SEs & 95% cluster-bootstrap CIs):**")
+    a("")
+    a("| Rule | Comparison | Diff / game | Clustered SE | p-value | 95% Boot CI | Most profitable |")
+    a("|---|---|---:|---:|---:|---|---|")
+    pair_labels = [
+        ("blind_minus_market_price", "M1 BLIND − Market ($q$)"),
+        ("market_llm_minus_market_price", "M1 MARKET − Market ($q$)"),
+        ("market_llm_minus_blind", "M1 MARKET − M1 BLIND"),
+    ]
+    strat_name_map = {"market_price": "Market ($q$)", "market": "M1 MARKET", "blind": "M1 BLIND"}
+    for r_key, r_lbl in rule_labels:
+        best_lbl = strat_name_map[e1["ranking"][r_key]["best_strategy"]]
+        for idx_p, (p_key, p_lbl) in enumerate(pair_labels):
+            c = e1["pairwise_comparisons"][r_key][p_key]
+            best_col = f"**{best_lbl}**" if idx_p == 0 else ""
+            a(f"| {r_lbl if idx_p == 0 else ''} | {p_lbl} | {100*c['mean_diff']:+.2f}% | {100*c['se']:.2f}% | {fmt_p(c['p_value'])} | [{100*c['ci_95_boot'][0]:+.2f}%, {100*c['ci_95_boot'][1]:+.2f}%] | {best_col} |")
+    # Kelly log-return pairwise differences
+    if "log_return" in e1["pairwise_comparisons"]["kelly_allocation"]:
+        a("")
+        a("**Kelly Mean Log-Return Pairwise Differences (growth-rate optimality):**")
+        for p_key, p_lbl in pair_labels:
+            c = e1["pairwise_comparisons"]["kelly_allocation"]["log_return"][p_key]
+            a(f"- **{p_lbl}:** Δlog-ret = {c['mean_diff']:+.5f} (SE = {c['se']:.5f}, p = {fmt_p(c['p_value'])}, 95% boot CI [{c['ci_95_boot'][0]:+.5f}, {c['ci_95_boot'][1]:+.5f}])")
     a("")
 
     a("### E2. Heterogeneity (Subgroup H1 by Sport & Interactions)")
@@ -1734,12 +2005,13 @@ def main() -> None:
         plot_fig3_anchoring(df, h3, fig_dir)
         plot_fig4_scores_comparison(h2, h5, e5, fig_dir)
         plot_fig5_robustness_and_heterogeneity(h1, rob, e2, e5, fig_dir)
+        plot_fig6_betting_comparison(e1, fig_dir)
 
     print(f"\nDone! Wrote:")
     print(f"  - {md_path}")
     print(f"  - {json_path}")
     if not args.no_plots:
-        print(f"  - {fig_dir}/fig1..fig5.png")
+        print(f"  - {fig_dir}/fig1..fig6.png")
 
 
 if __name__ == "__main__":
