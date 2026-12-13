@@ -44,7 +44,7 @@ uv run collect.py export --outcomes real
 
 ### Statistical Analysis (`analyze.py`)
 
-Requires Python with `numpy`, `pandas`, `scipy`, `statsmodels`, `scikit-learn`, and `matplotlib`:
+Requires Python with `numpy`, `pandas`, `scipy`, `statsmodels`, and `matplotlib`:
 
 ```bash
 python analyze.py --outcomes real --out-dir results
