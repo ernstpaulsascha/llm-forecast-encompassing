@@ -1,0 +1,495 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+% -------------------------------------------------------------------------
+% Packages (Tectonic / XeLaTeX compatible)
+% -------------------------------------------------------------------------
+\usepackage{fontspec}
+\setsansfont[Scale=0.90]{Helvetica Neue}
+\setmainfont[Scale=0.90]{Helvetica Neue}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{xcolor}
+\usepackage{appendixnumberbeamer} % Backup slides don't inflate total slide count
+
+% -------------------------------------------------------------------------
+% Restrained Academic Theme (Monochrome + Single Muted Accent)
+% -------------------------------------------------------------------------
+\usetheme{default}
+\usefonttheme{professionalfonts}
+
+\definecolor{Ink}{HTML}{1A202C}       % Primary dark text & headings
+\definecolor{Accent}{HTML}{2B4C7E}    % Single restrained academic blue
+\definecolor{Muted}{HTML}{5A6577}     % Secondary text & labels
+\definecolor{LightBg}{HTML}{F7F8FA}   % Subtle neutral card fill
+\definecolor{SoftBorder}{HTML}{D8DEE6}% Crisp hairline borders
+
+% Aliases kept for clean semantic mapping (all restrained)
+\colorlet{Navy}{Ink}
+\colorlet{Teal}{Accent}
+\colorlet{Coral}{Accent}
+\colorlet{Slate}{Muted}
+\colorlet{SoftCoral}{LightBg}
+\colorlet{SoftTeal}{LightBg}
+
+\setbeamercolor{background canvas}{bg=white}
+\setbeamercolor{normal text}{fg=Ink}
+\setbeamercolor{frametitle}{fg=Ink,bg=white}
+\setbeamercolor{title}{fg=Ink}
+\setbeamercolor{subtitle}{fg=Muted}
+\setbeamercolor{author}{fg=Ink}
+\setbeamercolor{date}{fg=Muted}
+\setbeamercolor{structure}{fg=Accent}
+\setbeamercolor{itemize item}{fg=Accent}
+\setbeamercolor{itemize subitem}{fg=Muted}
+\setbeamercolor{block title}{fg=white,bg=Ink}
+\setbeamercolor{block body}{fg=Ink,bg=LightBg}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{itemize subitems}[triangle]
+
+% Clean frame title with subtle hairline rule
+\setbeamertemplate{frametitle}{
+  \vspace*{0.4em}
+  \insertframetitle
+  \par\vspace*{0.15em}
+  {\color{SoftBorder}\rule{\textwidth}{0.7pt}}
+  \vspace*{-0.3em}
+}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamerfont{title}{size=\Huge,series=\bfseries}
+\setbeamerfont{subtitle}{size=\large}
+
+% Minimal footer: short title on left, slide number on right
+\setbeamertemplate{footline}{
+  \leavevmode%
+  \hbox{%
+    \begin{beamercolorbox}[wd=.75\paperwidth,ht=2.4ex,dp=1.2ex,leftskip=1.5em]{date}%
+      \tiny\color{Muted}\insertshorttitle\quad\textbar\quad\insertsectionhead
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=.25\paperwidth,ht=2.4ex,dp=1.2ex,rightskip=1.5em]{date}%
+      \hfill\tiny\color{Muted}\insertframenumber{} / \inserttotalframenumber
+    \end{beamercolorbox}%
+  }%
+  \vskip0pt%
+}
+
+% Custom callout box helper (neutral fill + subtle left/border accent)
+\newcommand{\callout}[2][Accent]{%
+  \begin{tikzpicture}
+    \node[draw=SoftBorder, fill=LightBg, rounded corners=2pt, inner sep=8pt, text width=\linewidth-18pt, align=left] {#2};
+  \end{tikzpicture}%
+}
+
+% Stat card helper
+\newcommand{\statcard}[3]{%
+  \begin{tikzpicture}
+    \node[draw=SoftBorder, fill=LightBg, rounded corners=2pt, inner sep=8pt, text width=\linewidth-18pt, align=center] {%
+      {\Large\bfseries\color{#1}#2}\\[2pt]
+      {\footnotesize\color{Muted}#3}
+    };
+  \end{tikzpicture}%
+}
+
+% -------------------------------------------------------------------------
+% Metadata
+% -------------------------------------------------------------------------
+\title[Prophet or Parrot?]{Prophet or Parrot?}
+\subtitle{LLM-as-a-Prophet \& Do LLMs Know Anything the Market Doesn't?}
+\author{Paul Ernst}
+\institute{Economics \& Computation — Final Project}
+\date{December 18, 2026}
+
+% =========================================================================
+\begin{document}
+% =========================================================================
+
+% -------------------------------------------------------------------------
+% SLIDE 1: Title (~0.5 min)
+% -------------------------------------------------------------------------
+{
+\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+  \vspace*{1.5em}
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[Navy] (current page.north west) rectangle ([yshift=-0.22cm]current page.north east);
+  \end{tikzpicture}
+  {\footnotesize\bfseries\color{Teal}\MakeUppercase{Final Project Presentation}}
+  \vspace*{0.6em}
+
+  {\Huge\bfseries\color{Navy}Prophet or Parrot?}\\[0.35em]
+  {\large\color{Slate}Introducing \textit{LLM-as-a-Prophet} (Yang et al., 2025) \& Testing Whether\\LLM Forecasts Add Information Beyond Prediction-Market Prices}
+
+  \vspace*{2.0em}
+  {\color{SoftBorder}\rule{0.35\textwidth}{1pt}}
+  \vspace*{1.0em}
+
+  {\normalsize\bfseries Paul Ernst}\\
+  {\small\color{Slate}Economics \& Computation \quad$\cdot$\quad December 18, 2026}
+
+  \vfill
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      {\footnotesize\color{Navy}\textbf{Part I ($\sim$6 min):} The Paper — \textit{LLM-as-a-Prophet}}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      {\footnotesize\color{Teal}\textbf{Part II ($\sim$6 min):} My Analysis — Encompassing \& Anchoring}
+    \end{column}
+  \end{columns}
+\end{frame}
+}
+
+% =========================================================================
+\section{Part I: The Paper (LLM-as-a-Prophet)}
+% =========================================================================
+
+% -------------------------------------------------------------------------
+% SLIDE 2: Motivation (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Motivation: Can LLMs Predict the Future?}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.58\textwidth}
+      \textbf{\color{Navy}The Core Problem}
+      \begin{itemize}\setlength\itemsep{0.5em}
+        \item Can frontier LLMs reason under uncertainty and forecast real-world outcomes?
+        \item Yang et al. (2025) frame this as \textbf{predictive intelligence} (\textit{LLM-as-a-Prophet}).
+      \end{itemize}
+
+      \vspace{0.8em}
+      \textbf{\color{Navy}Why It Matters}
+      \begin{itemize}\setlength\itemsep{0.5em}
+        \item Probabilistic forecasting underpins finance, policy, and decision-making.
+        \item \textbf{Prediction markets} aggregate dispersed information from incentivized traders — the natural benchmark.
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.38\textwidth}
+      \callout[Coral]{%
+        \textbf{\color{Coral}The Main Challenge}\\[4pt]
+        \small
+        Static AI benchmarks fail for forecasting:
+        \begin{itemize}\setlength\itemsep{0.35em}
+          \item \textbf{Data contamination:} answers leak into pretraining.
+          \item \textbf{No objective ground truth} until events actually resolve.
+          \item \textbf{Accuracy alone} misses calibration and decision value.
+        \end{itemize}
+      }
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 3: Approach — Prophet Arena (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Approach: Prophet Arena Benchmark}
+  \textbf{\color{Navy}Live, Contamination-Free Evaluation} on \textbf{1,367 resolved Kalshi events} across \textbf{23 LLMs} (76\% sports).
+
+  \vspace{1.0em}
+  \begin{center}
+  \begin{tikzpicture}[
+    node distance=0.52cm,
+    box/.style={rectangle, rounded corners=4pt, draw=Navy!50, fill=LightBg, minimum height=1.35cm, text width=2.55cm, inner sep=5pt, align=center, font=\footnotesize},
+    arrow/.style={-{Stealth[length=2.2mm]}, thick, Navy}
+  ]
+    \node[box] (kalshi) {\textbf{Live Kalshi Event}\\Binary outcomes\\(e.g., game winner)};
+    \node[box, right=of kalshi, draw=Coral!70, fill=SoftCoral] (ctx) {\textbf{Shared Context}\\$\sim$10 news articles\\+\,\textbf{Market Prices}};
+    \node[box, right=of ctx] (llm) {\textbf{23 Frontier LLMs}\\Output event\\probabilities $p$};
+    \node[box, right=of llm, draw=Teal!70, fill=SoftTeal] (eval) {\textbf{3 Metrics}\\Brier Score\\Binned ECE\\Betting Return};
+
+    \draw[arrow] (kalshi) -- (ctx);
+    \draw[arrow] (ctx) -- (llm);
+    \draw[arrow] (llm) -- (eval);
+  \end{tikzpicture}
+  \end{center}
+
+  \vspace{0.9em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Teal}Key Design Strengths}
+      \begin{itemize}\setlength\itemsep{0.35em}
+        \item Live events eliminate training leakage.
+        \item Identical inputs isolate reasoning from search.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Three Evaluation Lenses}
+      \begin{itemize}\setlength\itemsep{0.35em}
+        \item \textbf{Accuracy:} Brier score $(p - y)^2$.
+        \item \textbf{Calibration \& Utility:} 10-bin ECE \& risk-neutral betting.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 4: Paper's Main Results (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Main Results: Near-Tie with the Market — Driven by Prices}
+  \begin{columns}[T,onlytextwidth]
+    % Left: Result 1
+    \begin{column}{0.47\textwidth}
+      \textbf{\color{Navy}Result 1: Headline Performance}
+      \vspace{0.3em}
+
+      \begin{columns}[T,onlytextwidth]
+        \begin{column}{0.48\textwidth}
+          \statcard{Navy}{\normalsize 0.184 vs.\ 0.187}{LLM vs.\ Market\\Brier Score}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+          \statcard{Teal}{\normalsize 0.042 vs.\ 0.069}{LLM vs.\ Market\\Binned ECE}
+        \end{column}
+      \end{columns}
+
+      \vspace{0.5em}
+      \begin{itemize}\setlength\itemsep{0.35em}
+        \item Frontier LLMs roughly match market accuracy and appear better calibrated.
+        \item \textbf{Yet no model earns a positive betting return} against the market.
+      \end{itemize}
+    \end{column}
+
+    % Right: Result 2 (Ablation bar chart in TikZ)
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{Navy}Result 2: Where Does the Accuracy Come From?}
+      \vspace{0.2em}
+
+      {\footnotesize Mean Brier score across input ablations (lower is better):}
+      \vspace{0.25em}
+
+      \begin{tikzpicture}[xscale=13, yscale=0.48]
+        \fill[Muted!30] (0,3) rectangle (0.235,3.62);
+        \node[left, font=\footnotesize] at (0,3.31) {No context};
+        \node[right, font=\footnotesize\bfseries, Muted] at (0.235,3.31) {0.235};
+
+        \fill[Muted!55] (0,2) rectangle (0.191,2.62);
+        \node[left, font=\footnotesize] at (0,2.31) {News only};
+        \node[right, font=\footnotesize\bfseries, Muted] at (0.191,2.31) {0.191};
+
+        \fill[Accent!75] (0,1) rectangle (0.173,1.62);
+        \node[left, font=\footnotesize\bfseries] at (0,1.31) {Market only};
+        \node[right, font=\footnotesize\bfseries, Accent] at (0.173,1.31) {0.173};
+
+        \fill[Ink!85] (0,0) rectangle (0.169,0.62);
+        \node[left, font=\footnotesize] at (0,0.31) {News + Market};
+        \node[right, font=\footnotesize\bfseries, Ink] at (0.169,0.31) {0.169};
+      \end{tikzpicture}
+
+      \vspace{0.25em}
+      \callout[Coral]{%
+        \footnotesize\textbf{Clue:} Most of the predictive power comes from the \textbf{market price} in the prompt.
+      }
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 5: Limitations of the Paper -> Bridge to Part II (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Limitations: Why a Near-Tie Proves Little}
+  \begin{enumerate}\setlength\itemsep{0.65em}
+    \item \textbf{\color{Coral}Confounded comparison (core flaw):}
+      Every model sees the market price in its prompt. Simply copying the price already ties the market — the paper never tests if LLMs add \textit{new} information.
+    \item \textbf{\color{Navy}Unpaired inference:}
+      Separate confidence intervals ignore that all models forecast the exact same events, wasting statistical power and ignoring same-day clustering.
+    \item \textbf{\color{Navy}Fragile calibration metric:}
+      10-bin ECE depends arbitrarily on binning and misses the \textbf{Murphy decomposition} (calibration vs.\ discrimination).
+    \item \textbf{\color{Navy}Unrealistic betting baseline:}
+      Ignores bid--ask spreads and uses noisy all-in bets.
+  \end{enumerate}
+
+  \vspace{0.7em}
+  \callout[Teal]{%
+    \textbf{\color{Teal}My Research Question:} If I hide the market price, do LLMs know anything the market doesn't — and when shown the price, are they \textit{prophets} or \textit{parrots}?
+  }
+\end{frame}
+
+% =========================================================================
+\section{Part II: My Research — Prophet or Parrot?}
+% =========================================================================
+
+% -------------------------------------------------------------------------
+% SLIDE 6: Research Design & Methodology (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{My Design: Isolating Independent LLM Information}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Contamination-Free Experiment}
+      \begin{itemize}\setlength\itemsep{0.3em}\small
+        \item \textbf{Data:} \textbf{1,071} liquid Kalshi sports games (Nov 2026, 11 leagues, 30 dates; quotes at $T - 15\text{h}$, spread $\le 5$ cents).
+        \item \textbf{Models:} DeepSeek-V4-Pro (primary) \& Qwen3.8-Max (check) — pre-Nov 2026 cutoffs, \textbf{no web tools}.
+        \item \textbf{Two conditions per game:}
+          \begin{itemize}\setlength\itemsep{0.15em}\small
+            \item \textbf{\color{Coral}BLIND ($p^B$):} Matchup only (no price).
+            \item \textbf{\color{Teal}MARKET ($p^M$):} Matchup + bid/ask/mid.
+          \end{itemize}
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Four Pre-Registered Statistical Tests}
+      \begin{itemize}\setlength\itemsep{0.35em}\small
+        \item \textbf{H1 Encompassing:} Does blind LLM log-odds $z$ predict $y$ given market log-odds $x$?\\
+          \hspace*{0.8em}$\text{logit}\,P(y=1) = \beta_0 + \beta_1 x + \beta_2 z$
+        \item \textbf{H2 Paired Accuracy:} Date-clustered Diebold--Mariano tests (Brier \& log score).
+        \item \textbf{H3 Anchoring:} Implied weight on the price vs.\ optimal weight.
+        \item \textbf{H4/H5 Calibration:} CORP diagrams \& Murphy decomposition.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 7: Result 1 — Encompassing & Paired Accuracy (H1 & H2) (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Result 1: Blind LLMs Add No Detectable Signal (H1 \& H2)}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.38\textwidth}
+      \statcard{Coral}{$\hat\beta_2 = 0.062$ ($p = 0.62$)}{Blind LLM weight given market\\95\% CI $[-0.18, 0.31]$}
+
+      \vspace{0.2em}
+      \begin{itemize}\setlength\itemsep{0.2em}\small
+        \item Market carries all the signal ($\hat\beta_1 = 1.05$, $p < 10^{-22}$).
+        \item Adding blind LLM slightly \textbf{hurts} out-of-sample log score.
+        \item Blind LLM loses badly in accuracy ($\Delta\text{BS} = +0.027$, $p < 10^{-6}$).
+        \item Identical null for Qwen3.8-Max and M1+M2 ensemble.
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.60\textwidth}
+      \centering
+      \includegraphics[width=\textwidth]{results/figures/fig4_scores_and_models.png}
+      \vspace{-0.4em}
+      {\scriptsize\color{Slate}Paired Diebold--Mariano differences vs.\ market midpoint (95\% date-clustered CIs).}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 8: Result 2 — Anchoring / Parroting (H3) (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Result 2: Price-Informed LLMs Parrot the Market (H3)}
+  \begin{center}
+    \includegraphics[width=0.78\textwidth]{results/figures/fig3_anchoring.png}
+  \end{center}
+  \vspace{-0.4em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \callout[Coral]{\footnotesize\textbf{99.8\% copying rate:} $|p^M - q| \le 0.01$ (both M1 \& M2).}
+    \end{column}
+    \begin{column}{0.65\textwidth}
+      \callout[Navy]{\footnotesize\textbf{Explaining Prophet Arena:} Implied market weight $w_{\text{LLM}} = 1.000$ — nearly optimal ($w^* = 0.95$) given no blind signal, but it makes price-conditioned ties uninformative.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 9: Result 3 — Calibration & Discrimination (H4/H5) (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Result 3: Calibration vs.\ Discrimination (H4 \& H5)}
+  \begin{center}
+    \includegraphics[width=0.72\textwidth]{results/figures/fig1_reliability_corp.png}
+  \end{center}
+  \vspace{-0.4em}
+  \begin{itemize}\setlength\itemsep{0.15em}\footnotesize
+    \item \textbf{Market is already calibrated:} Slope $\hat\gamma = 1.08$ (joint $p = 0.59$); recalibration gives no gain.
+    \item \textbf{Discrimination, not calibration:} Blind LLM's Brier deficit is almost entirely weaker discrimination ($\Delta\text{DSC} = -0.026$) rather than miscalibration ($\Delta\text{MCB} = +0.002$, n.s.).
+    \item \textbf{ECE is fragile:} Blind LLM ECE jumps from $0.035$ (5 bins) to $0.054$ (20 bins); CORP avoids this.
+  \end{itemize}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% SLIDE 10: Takeaways, Limitations & Future Work (~1.5 min)
+% -------------------------------------------------------------------------
+\begin{frame}{Takeaways, Limitations \& Future Work}
+  \callout[Navy]{%
+    \textbf{\color{Navy}Bottom Line:} In liquid sports markets, internalized LLM knowledge is already priced in ($\hat\beta_2 = 0.06$, $p = 0.62$). Price-conditioned benchmarks measure \textbf{market deferral (99.8\% copying)}, not prophecy.
+  }
+
+  \vspace{0.45em}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Teal}How to Improve Benchmarks}
+      \begin{itemize}\setlength\itemsep{0.3em}\small
+        \item Always include a \textbf{price-blind baseline}.
+        \item Report \textbf{encompassing tests} \& paired Diebold--Mariano CIs.
+        \item Replace binned ECE with \textbf{CORP / Murphy} decompositions.
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Coral}Limitations \& Next Steps}
+      \begin{itemize}\setlength\itemsep{0.3em}\small
+        \item \textbf{Sports only, liquid markets:} hardest setting for an LLM to beat.
+        \item \textbf{No web retrieval:} tests internalized knowledge (stale rosters/injuries).
+        \item \textbf{Next:} Live time-stamped retrieval + non-sports markets (politics, macro).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.5em}
+  \centering{\small\color{Slate}\textbf{Thank you! Questions?}}
+\end{frame}
+
+% =========================================================================
+\appendix
+\section{Backup Slides}
+% =========================================================================
+
+% -------------------------------------------------------------------------
+% BACKUP 1: Robustness & Exploratory Summary
+% -------------------------------------------------------------------------
+\begin{frame}{Backup: Robustness Checks \& Exploratory Results}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}H1 Robustness (all match null)}
+      \vspace{0.3em}
+      {\footnotesize
+      \begin{tabular}{@{}lcc@{}}
+        \toprule
+        Specification & $\hat\beta_2$ & $p$-value \\
+        \midrule
+        Primary (CR1 clustered) & $0.062$ & $0.621$ \\
+        Wild cluster boot.\ (9,999) & $0.062$ & $0.630$ \\
+        Last trade price ($N=912$) & $0.022$ & $0.881$ \\
+        Excl.\ NCAAMB ($N=781$) & $0.116$ & $0.558$ \\
+        Qwen3.8-Max (M2) & $-0.073$ & $0.648$ \\
+        M1 + M2 Ensemble & $-0.003$ & $0.986$ \\
+        \bottomrule
+      \end{tabular}
+      }
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{\color{Navy}Exploratory Findings}
+      \begin{itemize}\setlength\itemsep{0.45em}
+        \item \small \textbf{Realistic betting (bid/ask):} No strategy is profitable. Blind edge rule loses $-8.5\%$ per \$1 staked; Market-informed bets on only $0.1\%$ of games.
+        \item \small \textbf{Lead time ($T-27\text{h} \to T-5\text{h}$):} Market BS improves ($0.1899 \to 0.1891$); $\hat\beta_2$ stays $\approx 0$ (all $p > 0.57$).
+        \item \small \textbf{Test--retest noise:} High reliability across 4 blind draws ($\text{ICC} = 0.949$).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% -------------------------------------------------------------------------
+% BACKUP 2: Class Discussion Question
+% -------------------------------------------------------------------------
+\begin{frame}{Backup: Discussion Question}
+  \vspace{1.2em}
+  \callout[Teal]{%
+    \large
+    Forecaster $A$ has a \textbf{worse} Brier score than the prediction market, yet in the encompassing regression
+    \[
+      \text{logit}\,P(y=1) = \beta_0 + \beta_1\,\text{logit}(q) + \beta_2\,\text{logit}(p_A)
+    \]
+    we find $\hat\beta_2 > 0$ significantly.\\[0.8em]
+    \textbf{Is Forecaster $A$ useless? What should you do with $A$'s forecasts?}
+  }
+
+  \vspace{1.2em}
+  \pause
+  \textbf{\color{Navy}Takeaway:} No! Lower standalone accuracy does not imply zero information. If $\beta_2 > 0$, $A$ carries signal the market lacks — combining $A$ with the market in log-odds beats both.
+\end{frame}
+
+\end{document}
