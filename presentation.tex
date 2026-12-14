@@ -133,10 +133,10 @@
   \vfill
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
-      {\footnotesize\color{Navy}\textbf{Part I ($\sim$6 min):} The Paper — \textit{LLM-as-a-Prophet}}
+      {\footnotesize\color{Navy}\textbf{Part I ($\sim$6 min):} The Paper: \textit{LLM-as-a-Prophet (2025)}}
     \end{column}
     \begin{column}{0.48\textwidth}
-      {\footnotesize\color{Teal}\textbf{Part II ($\sim$6 min):} My Analysis — Encompassing \& Anchoring}
+      {\footnotesize\color{Teal}\textbf{Part II ($\sim$6 min):} My Analysis: Encompassing \& Anchoring}
     \end{column}
   \end{columns}
 \end{frame}
@@ -162,7 +162,7 @@
       \textbf{\color{Navy}Why It Matters}
       \begin{itemize}\setlength\itemsep{0.5em}
         \item Probabilistic forecasting underpins finance, policy, and decision-making.
-        \item \textbf{Prediction markets} aggregate dispersed information from incentivized traders — the natural benchmark.
+        \item \textbf{Prediction markets} gather information from a large amount traders (the natural benchmark).
       \end{itemize}
     \end{column}
 
@@ -185,7 +185,7 @@
 % SLIDE 3: Approach — Prophet Arena (~1.5 min)
 % -------------------------------------------------------------------------
 \begin{frame}{Approach: Prophet Arena Benchmark}
-  \textbf{\color{Navy}Live, Contamination-Free Evaluation} on \textbf{1,367 resolved Kalshi events} across \textbf{23 LLMs} (76\% sports).
+  \textbf{\color{Navy}Live, Contamination-Free Evaluation} on \textbf{1,367 resolved Kalshi events} across \textbf{23 LLMs}.
 
   \vspace{1.0em}
   \begin{center}
@@ -208,7 +208,7 @@
   \vspace{0.9em}
   \begin{columns}[T,onlytextwidth]
     \begin{column}{0.48\textwidth}
-      \textbf{\color{Teal}Key Design Strengths}
+      \textbf{\color{Teal}Design Strengths}
       \begin{itemize}\setlength\itemsep{0.35em}
         \item Live events eliminate training leakage.
         \item Identical inputs isolate reasoning from search.
@@ -218,7 +218,8 @@
       \textbf{\color{Navy}Three Evaluation Lenses}
       \begin{itemize}\setlength\itemsep{0.35em}
         \item \textbf{Accuracy:} Brier score $(p - y)^2$.
-        \item \textbf{Calibration \& Utility:} 10-bin ECE \& risk-neutral betting.
+        \item \textbf{Calibration:} 10-bin expected calibration error.
+        \item \textbf{Utility:} Risk-neutral betting return.
       \end{itemize}
     \end{column}
   \end{columns}
@@ -227,7 +228,7 @@
 % -------------------------------------------------------------------------
 % SLIDE 4: Paper's Main Results (~1.5 min)
 % -------------------------------------------------------------------------
-\begin{frame}{Main Results: Near-Tie with the Market — Driven by Prices}
+\begin{frame}{Main Results: Near-Tie with the Market, Driven by Prices}
   \begin{columns}[T,onlytextwidth]
     % Left: Result 1
     \begin{column}{0.47\textwidth}
@@ -246,7 +247,7 @@
       \vspace{0.5em}
       \begin{itemize}\setlength\itemsep{0.35em}
         \item Frontier LLMs roughly match market accuracy and appear better calibrated.
-        \item \textbf{Yet no model earns a positive betting return} against the market.
+        \item \textbf{However, no model earns a positive betting return} against the market.
       \end{itemize}
     \end{column}
 
@@ -255,7 +256,7 @@
       \textbf{\color{Navy}Result 2: Where Does the Accuracy Come From?}
       \vspace{0.2em}
 
-      {\footnotesize Mean Brier score across input ablations (lower is better):}
+      {\footnotesize Mean Brier score across input variations (lower is better):}
       \vspace{0.25em}
 
       \begin{tikzpicture}[xscale=13, yscale=0.48]
@@ -288,20 +289,18 @@
 % SLIDE 5: Limitations of the Paper -> Bridge to Part II (~1.5 min)
 % -------------------------------------------------------------------------
 \begin{frame}{Limitations: Why a Near-Tie Proves Little}
-  \begin{enumerate}\setlength\itemsep{0.65em}
+  \begin{enumerate}\setlength\itemsep{0.75em}
     \item \textbf{\color{Coral}Confounded comparison (core flaw):}
-      Every model sees the market price in its prompt. Simply copying the price already ties the market — the paper never tests if LLMs add \textit{new} information.
+      Every model sees the market price in its prompt. Simply copying the price already ties the market. The paper never tests if LLMs add \textit{new} information.
     \item \textbf{\color{Navy}Unpaired inference:}
-      Separate confidence intervals ignore that all models forecast the exact same events, wasting statistical power and ignoring same-day clustering.
-    \item \textbf{\color{Navy}Fragile calibration metric:}
-      10-bin ECE depends arbitrarily on binning and misses the \textbf{Murphy decomposition} (calibration vs.\ discrimination).
+      Separate confidence intervals ignore that all models forecast the exact same events, wasting statistical power.
     \item \textbf{\color{Navy}Unrealistic betting baseline:}
-      Ignores bid--ask spreads and uses noisy all-in bets.
+      Assumes frictionless trading at midpoints, ignores bid--ask spreads, and uses noisy all-in bets.
   \end{enumerate}
 
   \vspace{0.7em}
   \callout[Teal]{%
-    \textbf{\color{Teal}My Research Question:} If I hide the market price, do LLMs know anything the market doesn't — and when shown the price, are they \textit{prophets} or \textit{parrots}?
+    \textbf{\color{Teal}My Research Question:} If the market price is hidden, do LLMs know anything the market doesn't? And when shown the price, are they \textit{prophets} or \textit{parrots}?
   }
 \end{frame}
 
@@ -334,7 +333,7 @@
           \hspace*{0.8em}$\text{logit}\,P(y=1) = \beta_0 + \beta_1 x + \beta_2 z$
         \item \textbf{H2 Paired Accuracy:} Date-clustered Diebold--Mariano tests (Brier \& log score).
         \item \textbf{H3 Anchoring:} Implied weight on the price vs.\ optimal weight.
-        \item \textbf{H4/H5 Calibration:} CORP diagrams \& Murphy decomposition.
+        \item \textbf{Betting Profitability:} Realistic execution at actual ask / $(1-\text{bid})$ prices across Edge, Kelly, and Favorite rules.
       \end{itemize}
     \end{column}
   \end{columns}
@@ -385,17 +384,17 @@
 \end{frame}
 
 % -------------------------------------------------------------------------
-% SLIDE 9: Result 3 — Calibration & Discrimination (H4/H5) (~1.5 min)
+% SLIDE 9: Result 3 — Realistic Betting Returns (~1.5 min)
 % -------------------------------------------------------------------------
-\begin{frame}{Result 3: Calibration vs.\ Discrimination (H4 \& H5)}
+\begin{frame}{Result 3: Realistic Betting Returns at Bid/Ask Prices}
   \begin{center}
-    \includegraphics[width=0.72\textwidth]{results/figures/fig1_reliability_corp.png}
+    \includegraphics[width=0.76\textwidth]{results/figures/fig6_betting_comparison.png}
   \end{center}
   \vspace{-0.4em}
   \begin{itemize}\setlength\itemsep{0.15em}\footnotesize
-    \item \textbf{Market is already calibrated:} Slope $\hat\gamma = 1.08$ (joint $p = 0.59$); recalibration gives no gain.
-    \item \textbf{Discrimination, not calibration:} Blind LLM's Brier deficit is almost entirely weaker discrimination ($\Delta\text{DSC} = -0.026$) rather than miscalibration ($\Delta\text{MCB} = +0.002$, n.s.).
-    \item \textbf{ECE is fragile:} Blind LLM ECE jumps from $0.035$ (5 bins) to $0.054$ (20 bins); CORP avoids this.
+    \item \textbf{No strategy is profitable:} Once actual bid--ask spreads are enforced, every rule loses money before fees.
+    \item \textbf{Blind LLM loses heavily:} Edge rule bets on 93.4\% of games and loses \textbf{$-8.5\%$ per \$1 staked} ($-\$84.9$ total); Kelly loses $-2.0\%$ (log-return $p < 10^{-9}$ vs.\ market).
+    \item \textbf{Price-informed LLM abstains:} Due to 99.8\% copying, M1 MARKET's edge rule bets on only \textbf{0.1\%} of games (and loses $-2.4\%$/game under the paper's midpoint rule, $p = 0.006$).
   \end{itemize}
 \end{frame}
 
@@ -414,7 +413,7 @@
       \begin{itemize}\setlength\itemsep{0.3em}\small
         \item Always include a \textbf{price-blind baseline}.
         \item Report \textbf{encompassing tests} \& paired Diebold--Mariano CIs.
-        \item Replace binned ECE with \textbf{CORP / Murphy} decompositions.
+        \item Evaluate betting at actual \textbf{bid--ask prices} (not midpoints).
       \end{itemize}
     \end{column}
 
@@ -462,11 +461,11 @@
     \end{column}
 
     \begin{column}{0.48\textwidth}
-      \textbf{\color{Navy}Exploratory Findings}
+      \textbf{\color{Navy}Additional Exploratory Checks}
       \begin{itemize}\setlength\itemsep{0.45em}
-        \item \small \textbf{Realistic betting (bid/ask):} No strategy is profitable. Blind edge rule loses $-8.5\%$ per \$1 staked; Market-informed bets on only $0.1\%$ of games.
         \item \small \textbf{Lead time ($T-27\text{h} \to T-5\text{h}$):} Market BS improves ($0.1899 \to 0.1891$); $\hat\beta_2$ stays $\approx 0$ (all $p > 0.57$).
-        \item \small \textbf{Test--retest noise:} High reliability across 4 blind draws ($\text{ICC} = 0.949$).
+        \item \small \textbf{Test--retest noise:} High reliability across 4 blind draws ($\text{ICC} = 0.949$ for M1; $0.942$ for M2).
+        \item \small \textbf{Sport subgroups:} All 4 sport-level $\hat\beta_2$ CIs include zero at $\alpha = 0.05$.
       \end{itemize}
     \end{column}
   \end{columns}

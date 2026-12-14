@@ -1682,7 +1682,6 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     h1 = res["H1_primary"]
     h2 = res["H2_accuracy"]
     h3 = res["H3_anchoring"]
-    h4 = res["H4_calibration_murphy"]
     h5 = res["H5_market_calibration"]
     rob = res["robustness"]
     e1 = res["E1_betting"]
@@ -1762,28 +1761,8 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     a(f"- **Descriptive:** Mean $|p^M - q| = {desc['mean_abs_pm_minus_q']:.4f}$ vs Mean $|p^B - q| = {desc['mean_abs_pb_minus_q']:.4f}$; **copying rate** ($|p^M - q| \\le 0.01$) = **{100*desc['copying_rate_le_001']:.1f}%** ($\\le 0.02$: {100*desc['copying_rate_le_002']:.1f}%).")
     a("")
 
-    # 5. H4 Calibration & Murphy
-    a("## 5. Secondary Analysis — H4: CORP Calibration, Murphy Decomposition & Binned ECE (§7.3)")
-    a("")
-    a(f"Common sample $N = {h4['n_common']:,}$. Decomposition: $\\bar S = \\text{{MCB}} - \\text{{DSC}} + \\text{{UNC}}$.")
-    a("")
-    a("| Forecaster | BS | BS MCB | BS DSC | BS UNC | LS | LS MCB | LS DSC | ECE(5) | ECE(10) | ECE(20) |")
-    a("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-    for key, lbl in [("market", "Market ($q$)"), ("blind", "M1 BLIND ($p^B$)"), ("market_llm", "M1 MARKET ($p^M$)")]:
-        f = h4["forecasters"][key]
-        a(f"| {lbl} | {f['brier']['score']:.5f} | {f['brier']['mcb']:.5f} | {f['brier']['dsc']:.5f} | {f['brier']['unc']:.5f} | {f['log']['score']:.5f} | {f['log']['mcb']:.5f} | {f['log']['dsc']:.5f} | {f['ece_5']:.4f} | {f['ece_10']:.4f} | {f['ece_20']:.4f} |")
-    a("")
-    a("**Cluster-bootstrap differences vs Market (2,000 replicates, 95% CIs):**")
-    for cond, lbl in [("blind", "M1 BLIND − Market"), ("market_llm", "M1 MARKET − Market")]:
-        bm = h4["diffs_vs_market"][cond]["brier"]["mcb"]
-        bd = h4["diffs_vs_market"][cond]["brier"]["dsc"]
-        lm = h4["diffs_vs_market"][cond]["log"]["mcb"]
-        ld = h4["diffs_vs_market"][cond]["log"]["dsc"]
-        a(f"- **{lbl}:** BS ΔMCB = {bm['diff_vs_market']:+.5f} [{bm['ci_95'][0]:+.5f}, {bm['ci_95'][1]:+.5f}], BS ΔDSC = {bd['diff_vs_market']:+.5f} [{bd['ci_95'][0]:+.5f}, {bd['ci_95'][1]:+.5f}] | LS ΔMCB = {lm['diff_vs_market']:+.5f} [{lm['ci_95'][0]:+.5f}, {lm['ci_95'][1]:+.5f}], LS ΔDSC = {ld['diff_vs_market']:+.5f} [{ld['ci_95'][0]:+.5f}, {ld['ci_95'][1]:+.5f}]")
-    a("")
-
-    # 6. H5 Market calibration
-    a("## 6. Secondary Analysis — H5: Market Calibration (§7.4)")
+    # 5. H5 Market calibration
+    a("## 5. Secondary Analysis — H5: Market Calibration (§7.4)")
     a("")
     a(f"- $\\hat\\alpha = {h5['alpha']:.4f}$ (SE = {h5['alpha_se']:.4f}, p = {fmt_p(h5['alpha_p'])}, 95% CI [{h5['alpha_ci_95'][0]:.4f}, {h5['alpha_ci_95'][1]:.4f}])")
     a(f"- $\\hat\\gamma = {h5['gamma']:.4f}$ (SE = {h5['gamma_se']:.4f}, p vs 1 = {fmt_p(h5['gamma_p_vs_1'])}, 95% CI [{h5['gamma_ci_95'][0]:.4f}, {h5['gamma_ci_95'][1]:.4f}])")
@@ -1955,9 +1934,6 @@ def main() -> None:
     print("Running H3 (Anchoring regression + 2,000 cluster bootstraps)...")
     h3 = run_h3(df, model_key="M1", n_boot=2000, seed=SEED)
 
-    print("Running H4 (CORP Murphy decomposition + 2,000 cluster bootstraps + binned ECE)...")
-    h4 = run_h4(df, model_key="M1", n_boot=2000, seed=SEED)
-
     print("Running H5 (Market calibration + LODO-CV recalibrated market)...")
     h5 = run_h5(df)
 
@@ -1981,7 +1957,6 @@ def main() -> None:
         "H1_primary": h1,
         "H2_accuracy": h2,
         "H3_anchoring": h3,
-        "H4_calibration_murphy": h4,
         "H5_market_calibration": h5,
         "robustness": rob,
         "E1_betting": e1,
@@ -2000,7 +1975,6 @@ def main() -> None:
     if not args.no_plots:
         print("Generating presentation figures...")
         set_plot_style()
-        plot_fig1_corp_reliability(df, h4, fig_dir)
         plot_fig2_lead_time(e3, fig_dir)
         plot_fig3_anchoring(df, h3, fig_dir)
         plot_fig4_scores_comparison(h2, h5, e5, fig_dir)
