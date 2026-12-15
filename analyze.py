@@ -984,7 +984,7 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
         "market": p_market,
         "blind": p_blind,
     }
-    rules = ["favorite_rule", "kelly_allocation", "edge_rule", "paper_rule"]
+    rules = ["favorite_rule", "edge_rule"]
 
     def compute_rule_returns(p: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         if rule == "favorite_rule":
@@ -1317,7 +1317,6 @@ def run_e5_second_model_and_ensemble(df: pd.DataFrame, eps: float = 0.01) -> dic
     out["M2"] = {
         "h1": run_h1(df[m2_b].copy(), p_blind_col="p_blind_M2", eps=eps, run_cv=True),
         "h2": run_h2(df, model_key="M2", eps=eps),
-        "h3": run_h3(df, model_key="M2", eps=eps, n_boot=2000, seed=SEED + 1),
     }
 
     # Ensemble: average of M1 and M2 in log-odds
@@ -1510,8 +1509,6 @@ def plot_fig4_scores_comparison(h2_m1: dict[str, Any], h5: dict[str, Any], e5: d
     if "Ensemble_M1_M2" in e5:
         rows.append(("Ens. BLIND", e5["Ensemble_M1_M2"]["h2"]["blind"]["brier"], e5["Ensemble_M1_M2"]["h2"]["blind"]["log"]))
         rows.append(("Ens. MARKET", e5["Ensemble_M1_M2"]["h2"]["market"]["brier"], e5["Ensemble_M1_M2"]["h2"]["market"]["log"]))
-    rows.append(("Recal. Market\n(LODO-CV)", h5["lodo_recalibrated_comparisons"]["recal_vs_raw_market"]["brier"],
-                 h5["lodo_recalibrated_comparisons"]["recal_vs_raw_market"]["log"]))
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8), sharey=True)
     y_pos = np.arange(len(rows))[::-1]
@@ -1594,9 +1591,7 @@ def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
     ]
     rule_specs = [
         ("favorite_rule", "Favorite\n($p > 0.5$)"),
-        ("kelly_allocation", "Kelly\n(log-utility)"),
         ("edge_rule", "Edge\n($p >$ ask / $<$ bid)"),
-        ("paper_rule", "Paper rule\n($p$ vs mid)"),
     ]
 
     # Panel 1: Mean return per game (%) with 95% cluster-bootstrap CIs
@@ -1681,7 +1676,6 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     d = res["descriptives"]
     h1 = res["H1_primary"]
     h2 = res["H2_accuracy"]
-    h3 = res["H3_anchoring"]
     h5 = res["H5_market_calibration"]
     rob = res["robustness"]
     e1 = res["E1_betting"]
@@ -1749,20 +1743,8 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     a(f"- Realized BS MDE (80% power): BLIND = {h2['blind']['brier']['mde_80']:.5f}, MARKET = {h2['market']['brier']['mde_80']:.5f}")
     a("")
 
-    # 4. H3 Anchoring
-    a("## 4. Secondary Analysis — H3: Anchoring (§7.2)")
-    a("")
-    a(f"OLS: $m_i = {h3['ols_params']['const']:.4f} + {h3['ols_params']['x_market']:.4f}\\,x_i + {h3['ols_params']['z_blind']:.4f}\\,z_i$ ($R^2 = {h3['ols_r2']:.4f}$, $N = {h3['n']:,}$).")
-    a("")
-    a(f"- **Implied LLM weight on market:** $w_{{\\text{{LLM}}}} = {h3['w_llm']:.4f}$ (95% cluster-bootstrap CI [{h3['w_llm_ci_95'][0]:.4f}, {h3['w_llm_ci_95'][1]:.4f}])")
-    a(f"- **Optimal weight from H1:** $w^* = {h3['w_star']:.4f}$ (95% CI [{h3['w_star_ci_95'][0]:.4f}, {h3['w_star_ci_95'][1]:.4f}])" + (" *(note: $\\hat\\beta_2 \\le 0$, so $w^* \\ge 1$, descriptive only)*" if h3["note_beta2_nonpositive"] else ""))
-    a(f"- **Difference ($w_{{\\text{{LLM}}}} - w^*$):** {h3['w_diff_llm_minus_star']:+.4f} (95% CI [{h3['w_diff_ci_95'][0]:+.4f}, {h3['w_diff_ci_95'][1]:+.4f}])")
-    desc = h3["descriptive"]
-    a(f"- **Descriptive:** Mean $|p^M - q| = {desc['mean_abs_pm_minus_q']:.4f}$ vs Mean $|p^B - q| = {desc['mean_abs_pb_minus_q']:.4f}$; **copying rate** ($|p^M - q| \\le 0.01$) = **{100*desc['copying_rate_le_001']:.1f}%** ($\\le 0.02$: {100*desc['copying_rate_le_002']:.1f}%).")
-    a("")
-
-    # 5. H5 Market calibration
-    a("## 5. Secondary Analysis — H5: Market Calibration (§7.4)")
+    # 4. H5 Market calibration
+    a("## 4. Secondary Analysis — H5: Market Calibration (§7.4)")
     a("")
     a(f"- $\\hat\\alpha = {h5['alpha']:.4f}$ (SE = {h5['alpha_se']:.4f}, p = {fmt_p(h5['alpha_p'])}, 95% CI [{h5['alpha_ci_95'][0]:.4f}, {h5['alpha_ci_95'][1]:.4f}])")
     a(f"- $\\hat\\gamma = {h5['gamma']:.4f}$ (SE = {h5['gamma_se']:.4f}, p vs 1 = {fmt_p(h5['gamma_p_vs_1'])}, 95% CI [{h5['gamma_ci_95'][0]:.4f}, {h5['gamma_ci_95'][1]:.4f}])")
@@ -1811,9 +1793,7 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     ]
     rule_labels = [
         ("favorite_rule", "Favorite ($p > 0.5$)"),
-        ("kelly_allocation", "Kelly (log-utility)"),
         ("edge_rule", "Edge ($p >$ ask / $<$ bid)"),
-        ("paper_rule", "Paper's rule ($p$ vs mid)"),
     ]
     for r_key, r_lbl in rule_labels:
         for s_key, s_lbl in strat_labels:
@@ -1844,13 +1824,6 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
             c = e1["pairwise_comparisons"][r_key][p_key]
             best_col = f"**{best_lbl}**" if idx_p == 0 else ""
             a(f"| {r_lbl if idx_p == 0 else ''} | {p_lbl} | {100*c['mean_diff']:+.2f}% | {100*c['se']:.2f}% | {fmt_p(c['p_value'])} | [{100*c['ci_95_boot'][0]:+.2f}%, {100*c['ci_95_boot'][1]:+.2f}%] | {best_col} |")
-    # Kelly log-return pairwise differences
-    if "log_return" in e1["pairwise_comparisons"]["kelly_allocation"]:
-        a("")
-        a("**Kelly Mean Log-Return Pairwise Differences (growth-rate optimality):**")
-        for p_key, p_lbl in pair_labels:
-            c = e1["pairwise_comparisons"]["kelly_allocation"]["log_return"][p_key]
-            a(f"- **{p_lbl}:** Δlog-ret = {c['mean_diff']:+.5f} (SE = {c['se']:.5f}, p = {fmt_p(c['p_value'])}, 95% boot CI [{c['ci_95_boot'][0]:+.5f}, {c['ci_95_boot'][1]:+.5f}])")
     a("")
 
     a("### E2. Heterogeneity (Subgroup H1 by Sport & Interactions)")
@@ -1887,12 +1860,10 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     if "M2" in e5:
         m2h1 = e5["M2"]["h1"]
         m2h2 = e5["M2"]["h2"]
-        m2h3 = e5["M2"]["h3"]
         ens1 = e5["Ensemble_M1_M2"]["h1"]
         ens2 = e5["Ensemble_M1_M2"]["h2"]
         a(f"- **M2 H1:** $\\hat\\beta_2 = {m2h1['params']['z_blind']:.4f}$ (SE = {m2h1['se']['z_blind']:.4f}, p = {fmt_p(m2h1['p_value']['z_blind'])}, 95% CI [{m2h1['ci_95']['z_blind'][0]:.4f}, {m2h1['ci_95']['z_blind'][1]:.4f}]), corr(x, z) = {m2h1['corr_xz']:.4f}, LODO-CV LS diff = {m2h1['lodo_cv']['ls_diff_b_minus_a']['mean']:+.5f} (p = {fmt_p(m2h1['lodo_cv']['ls_diff_b_minus_a']['p_value'])})")
         a(f"- **M2 H2:** BLIND BS = {m2h2['blind']['brier']['mean_llm']:.5f} (diff {m2h2['blind']['brier']['mean']:+.5f}, p_Holm = {fmt_p(m2h2['blind']['brier']['p_holm'])}); MARKET BS = {m2h2['market']['brier']['mean_llm']:.5f} (diff {m2h2['market']['brier']['mean']:+.5f}, p_Holm = {fmt_p(m2h2['market']['brier']['p_holm'])})")
-        a(f"- **M2 H3 (Anchoring):** $w_{{\\text{{LLM}}}} = {m2h3['w_llm']:.4f}$, copying rate ($|p^M - q| \\le 0.01$) = {100*m2h3['descriptive']['copying_rate_le_001']:.1f}%")
         a(f"- **M1+M2 Ensemble** (corr($z_{{M1}}, z_{{M2}}$) = {e5['Ensemble_M1_M2']['corr_z_M1_M2']:.4f}): $\\hat\\beta_2 = {ens1['params']['z_blind']:.4f}$ (SE = {ens1['se']['z_blind']:.4f}, p = {fmt_p(ens1['p_value']['z_blind'])}, 95% CI [{ens1['ci_95']['z_blind'][0]:.4f}, {ens1['ci_95']['z_blind'][1]:.4f}]); BLIND BS = {ens2['blind']['brier']['mean_llm']:.5f} (diff {ens2['blind']['brier']['mean']:+.5f}); MARKET BS = {ens2['market']['brier']['mean_llm']:.5f} (diff {ens2['market']['brier']['mean']:+.5f})")
 
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1931,9 +1902,6 @@ def main() -> None:
     print("Running H2 (Paired Diebold-Mariano tests, Holm-adjusted)...")
     h2 = run_h2(df, model_key="M1")
 
-    print("Running H3 (Anchoring regression + 2,000 cluster bootstraps)...")
-    h3 = run_h3(df, model_key="M1", n_boot=2000, seed=SEED)
-
     print("Running H5 (Market calibration + LODO-CV recalibrated market)...")
     h5 = run_h5(df)
 
@@ -1956,7 +1924,6 @@ def main() -> None:
         "descriptives": descriptives,
         "H1_primary": h1,
         "H2_accuracy": h2,
-        "H3_anchoring": h3,
         "H5_market_calibration": h5,
         "robustness": rob,
         "E1_betting": e1,
@@ -1976,7 +1943,6 @@ def main() -> None:
         print("Generating presentation figures...")
         set_plot_style()
         plot_fig2_lead_time(e3, fig_dir)
-        plot_fig3_anchoring(df, h3, fig_dir)
         plot_fig4_scores_comparison(h2, h5, e5, fig_dir)
         plot_fig5_robustness_and_heterogeneity(h1, rob, e2, e5, fig_dir)
         plot_fig6_betting_comparison(e1, fig_dir)
