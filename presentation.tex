@@ -228,9 +228,10 @@
     \end{column}
     \begin{column}{0.48\textwidth}
       \textbf{\color{Navy}Three Evaluation Lenses}
-      \begin{itemize}\setlength\itemsep{0.35em}
+      \begin{itemize}\setlength\itemsep{0.25em}
         \item \textbf{Accuracy:} Brier score $(p - y)^2$.
-        \item \textbf{Calibration:} 10-bin expected calibration error.
+        \item \textbf{Calibration:} 10-bin ECE\\
+          \hspace*{0.4em}$\text{ECE} = \sum_{m=1}^{10} \frac{|B_m|}{N}\,\lvert \bar{y}_m - \bar{p}_m \rvert$
         \item \textbf{Utility:} Risk-neutral betting return.
       \end{itemize}
     \end{column}
