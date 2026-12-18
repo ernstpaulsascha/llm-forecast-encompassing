@@ -5,32 +5,30 @@
 # ///
 """
 collect.py - batch data collection for the project
-"Do LLM forecasts add information beyond prediction-market prices?"
-(the design is in analysis_plan.md; section numbers below refer to it).
+"Do LLM forecasts add information beyond prediction-market prices?".
 
 Run the stages in this order. Every stage can be re-run and resumes where it
 stopped; nothing already collected is fetched or paid for twice.
 
-  uv run collect.py markets --start 2026-11-01 --end 2026-11-30
-      Finds settled Kalshi games, picks one market per game (sec. 3.5), reads
-      the bid/ask about 12 h before start (sec. 3.6) and applies the filters
-      (sec. 3.8). Writes data/games.jsonl, plus data/outcomes.jsonl kept in a
-      separate file so the analysis can stay blind (sec. 11).
+  uv run src/collect.py markets --start 2026-11-01 --end 2026-11-30
+      Finds settled Kalshi games, picks one market per game, reads the
+      bid/ask about 12 h before start and applies the liquidity filters.
+      Writes data/games.jsonl, plus data/outcomes.jsonl kept in a separate
+      file so the analysis can stay blind.
 
-  uv run collect.py check-times
-      Prints 20 random selected games so you can compare Kalshi's reference
-      time with the real start times (sec. 3.6).
+  uv run src/collect.py check-times
+      Prints 20 random selected games to compare Kalshi's reference time
+      with the real start times.
 
-  uv run collect.py forecast --dry-run       # show prompts, make no calls
-  uv run collect.py forecast --limit 50      # cost pilot (sec. 4.4)
-  uv run collect.py cost                     # tokens used, projected cost
-  uv run collect.py forecast                 # all remaining games
-      Asks each model for a BLIND and a MARKET forecast per game (sec. 4.2),
-      plus 3 extra BLIND draws on a 10% subsample (E4). Writes
-      data/forecasts.jsonl.
+  uv run src/collect.py forecast --dry-run       # show prompts, make no calls
+  uv run src/collect.py forecast --limit 50      # cost pilot
+  uv run src/collect.py cost                     # tokens used, projected cost
+  uv run src/collect.py forecast                 # all remaining games
+      Asks each model for a BLIND and a MARKET forecast per game, plus
+      3 extra BLIND draws on a 10% subsample (E4). Writes data/forecasts.jsonl.
 
-  uv run collect.py export                   # outcomes permuted (default)
-  uv run collect.py export --outcomes real   # only after freezing the plan
+  uv run src/collect.py export                   # outcomes permuted (default)
+  uv run src/collect.py export --outcomes real   # real settled outcomes
       Writes data/analysis_dataset_<mode>.csv (one row per game) and
       data/forecasts_long.csv (one row per LLM call).
 
@@ -62,11 +60,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-# Project settings (matching analysis_plan.md)
+# Project settings
 
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 
-# series ticker -> (league name used in the prompt, league group, sec. 3.3)
+# series ticker -> (league name used in the prompt, league group)
 SERIES = {
     "KXNBAGAME": ("NBA (professional basketball)", "basketball"),
     "KXNCAAMBGAME": ("NCAA men's college basketball", "basketball"),
@@ -81,17 +79,17 @@ SERIES = {
     "KXUCLGAME": ("UEFA Champions League (soccer)", "soccer"),
 }
 
-LEAD_MAIN_H = 15            # t* = T - 15 h, about 12 h before start (sec. 3.6)
+LEAD_MAIN_H = 15            # t* = T - 15 h, about 12 h before start
 LEADS_EXTRA_H = {"T27": 27, "T5": 5}   # extra lead times for E3
 MAX_QUOTE_AGE_H = 2         # a quote older than this at t* counts as missing
-MAX_SPREAD = 0.05           # sec. 3.8
-CAP_PER_LEAGUE_DAY = 10     # sec. 3.5
-SAMPLE_A_LAST_DAY = date(2026, 12, 10)  # sec. 3.4
+MAX_SPREAD = 0.05
+CAP_PER_LEAGUE_DAY = 10
+SAMPLE_A_LAST_DAY = date(2026, 12, 10)
 SAMPLE_B_LAST_DAY = date(2026, 12, 31)
 RETEST_FRAC = 0.10          # E4: share of games with extra BLIND draws
 RETEST_EXTRA_DRAWS = 3
-MAX_ATTEMPTS = 3            # 1 call + 2 retries (sec. 4.3)
-PERMUTATION_SEED = 20261201  # sec. 10
+MAX_ATTEMPTS = 3            # 1 call + 2 retries
+PERMUTATION_SEED = 20261201
 
 # Model configurations (select via --models). The script refuses to forecast
 # any game on or before a model's training_cutoff.
@@ -141,7 +139,7 @@ MODELS = {
     },
 }
 
-# Prompts (Appendix A of analysis_plan.md)
+# Prompts
 
 SYSTEM_PROMPT = (
     "You are a careful forecaster. You will be asked for the probability that a "
@@ -309,7 +307,7 @@ class Kalshi:
 
 
 def quote_at(candles: list[dict], t: datetime) -> dict | None:
-    """Close of the last hourly candle ending at or before t (sec. 3.6)."""
+    """Close of the last hourly candle ending at or before t."""
     t_ts = t.timestamp()
     before = [c for c in candles if c.get("end_period_ts", 0) <= t_ts]
     if not before:
@@ -399,8 +397,8 @@ def stage_markets(args) -> None:
     print(f"{sum(in_window.values())} games in {len(league_days)} league-days. Reading prices ...")
 
     # 3) per league-day: examine games in hash order until CAP_PER_LEAGUE_DAY are
-    #    selected (sec. 3.5). Games are examined in small parallel batches, then
-    #    accepted strictly in hash order, so the result equals a sequential pass.
+    #    selected. Games are examined in small parallel batches, then accepted
+    #    strictly in hash order, so the result equals a sequential pass.
     examine_pool = ThreadPoolExecutor(max_workers=16)
     lock = threading.Lock()
     per_series: dict[str, Counter] = defaultdict(Counter)
@@ -718,7 +716,7 @@ def stage_forecast(args) -> None:
         if spec is None:
             sys.exit(f"Unknown model key {mk}. Known: {', '.join(MODELS)}")
         if not spec.get("training_cutoff"):
-            sys.exit(f"{mk} ({spec['model']}): fill in training_cutoff in MODELS before using it (sec. 4.1).")
+            sys.exit(f"{mk} ({spec['model']}): fill in training_cutoff in MODELS before using it.")
         cutoff = date.fromisoformat(spec["training_cutoff"])
         early = [g for g in games if date.fromisoformat(g["date"]) <= cutoff]
         if early:
@@ -799,7 +797,7 @@ def stage_forecast(args) -> None:
                 counts[row["status"]] += 1
             if i % 20 == 0 or i == len(futures):
                 print(f"  {i}/{len(futures)} calls  {dict(counts)}")
-    print(f"\nFinished: {dict(counts)}. Run `collect.py cost` for token use.")
+    print(f"\nFinished: {dict(counts)}. Run `src/collect.py cost` for token use.")
 
 
 # Stage 4: cost
@@ -920,9 +918,9 @@ def stage_export(args) -> None:
 
 
 def main() -> None:
-    here = Path(__file__).resolve().parent
+    repo_root = Path(__file__).resolve().parent.parent
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--data-dir", default=str(here / "data"), help="where the data files live (default: ./data)")
+    p.add_argument("--data-dir", default=str(repo_root / "data"), help="where the data files live (default: ./data)")
     sub = p.add_subparsers(dest="stage", required=True)
 
     s = sub.add_parser("markets", help="find games, prices and outcomes on Kalshi")

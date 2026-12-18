@@ -1,4 +1,4 @@
-# Environments & caches
+# Python environments & caches
 .venv/
 __pycache__/
 *.py[cod]
@@ -7,8 +7,7 @@ __pycache__/
 # macOS
 .DS_Store
 
-# LaTeX sources & build artifacts
-*.tex
+# LaTeX build artifacts
 *.aux
 *.log
 *.out
@@ -21,11 +20,18 @@ __pycache__/
 *.synctex.gz
 *.bbl
 *.blg
+*.lof
+*.lot
+*.bcf
+*.run.xml
 
-# Local PDFs, drafts, and old outputs (keep compiled deliverables in report/ and slides/)
+# Local working files & drafts (keep report/ sources & PDF and slides/ PDF)
+*.tex
+!report/*.tex
 *.pdf
 !report/*.pdf
 !slides/*.pdf
+analysis_plan.md
 report_draft.md
 results_permuted/
 results/figures/fig*.png

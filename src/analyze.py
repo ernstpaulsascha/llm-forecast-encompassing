@@ -9,8 +9,8 @@ robustness checks (including score wild cluster bootstrap), and exploratory
 analyses E1-E5.
 
 Usage:
-  python analyze.py --outcomes real --out-dir results
-  python analyze.py --outcomes permuted --out-dir results_permuted
+  python src/analyze.py --outcomes real --out-dir results
+  python src/analyze.py --outcomes permuted --out-dir results_permuted
 """
 
 from __future__ import annotations
@@ -211,7 +211,7 @@ def load_data(data_dir: Path, outcomes_mode: str, sample_filter: str) -> tuple[p
     csv_path = data_dir / f"analysis_dataset_{outcomes_mode}.csv"
     long_path = data_dir / "forecasts_long.csv"
     if not csv_path.exists():
-        raise FileNotFoundError(f"{csv_path} not found. Run `collect.py export --outcomes {outcomes_mode}` first.")
+        raise FileNotFoundError(f"{csv_path} not found. Run `src/collect.py export --outcomes {outcomes_mode}` first.")
 
     df = pd.read_csv(csv_path)
     long_df = pd.read_csv(long_path) if long_path.exists() else pd.DataFrame()

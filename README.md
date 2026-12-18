@@ -6,7 +6,6 @@ This project critically examines Yang et al., *LLM-as-a-Prophet: Understanding P
 
 - Slides: [`slides/slides.pdf`](slides/slides.pdf)
 - Final report: `report/report.pdf` *(to be added)*
-- Pre-analysis plan: [`analysis_plan.md`](analysis_plan.md)
 - Full numerical output: [`results/results_summary.md`](results/results_summary.md)
 
 ## Motivation
@@ -41,12 +40,13 @@ When shown the market price, `M1 MARKET` matches the market Brier score to four 
 
 ```text
 .
-├── LICENSE
 ├── README.md
-├── requirements.txt                      # Python dependencies for analyze.py
-├── analysis_plan.md                      # Pre-specified research design and hypotheses
-├── collect.py                            # Kalshi ingestion, LLM forecasting, and dataset export
-├── analyze.py                            # Statistical analysis (H1, H2, H5, robustness, E1-E5)
+├── LICENSE
+├── .gitignore
+├── requirements.txt                      # Python dependencies for src/analyze.py
+├── src/
+│   ├── collect.py                        # Kalshi ingestion, LLM forecasting, and dataset export
+│   └── analyze.py                        # Statistical analysis (H1, H2, H5, robustness, E1-E5)
 ├── data/
 │   ├── games.jsonl                       # Selected Kalshi markets and pre-game quotes
 │   ├── outcomes.jsonl                    # Settled outcomes (kept separate for blind workflow)
@@ -57,15 +57,15 @@ When shown the market price, `M1 MARKET` matches the market Brier score to four 
 ├── results/
 │   ├── results_summary.md                # Markdown summary of all statistical outputs
 │   ├── results.json                      # Machine-readable results
-│   └── figures/                          # PNG figures produced by analyze.py
-├── slides/
-│   └── slides.pdf                        # Presentation slides
-└── report/                               # Final report PDF (report.pdf)
+│   └── figures/                          # PNG figures produced by src/analyze.py
+├── report/                               # Final report (main.tex, refs.bib, figures/, report.pdf)
+└── slides/
+    └── slides.pdf                        # Presentation slides
 ```
 
 ## Usage
 
-### Statistical Analysis (`analyze.py`)
+### Statistical Analysis (`src/analyze.py`)
 
 All data needed to reproduce the results and figures is included in `data/`. Bootstrap routines use fixed seed `20261201`.
 
@@ -74,20 +74,20 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-python analyze.py --outcomes real --out-dir results
-python analyze.py --outcomes permuted --out-dir results_permuted
+python src/analyze.py --outcomes real --out-dir results
+python src/analyze.py --outcomes permuted --out-dir results_permuted
 ```
 
-### Data Collection (`collect.py`)
+### Data Collection (`src/collect.py`)
 
-`collect.py` uses [`uv`](https://docs.astral.sh/uv/) (PEP 723 inline dependencies). Kalshi market data requires no API key; forecasting requires `PARATERA_API_KEY` (or `ANTHROPIC_API_KEY` for optional Claude runs).
+`src/collect.py` uses [`uv`](https://docs.astral.sh/uv/) (PEP 723 inline dependencies). Kalshi market data requires no API key; forecasting requires `PARATERA_API_KEY` (or `ANTHROPIC_API_KEY` for optional Claude runs).
 
 ```bash
-uv run collect.py markets --start 2026-11-01 --end 2026-11-30
-uv run collect.py check-times
-uv run collect.py forecast --dry-run
-uv run collect.py forecast
-uv run collect.py export --outcomes real
+uv run src/collect.py markets --start 2026-11-01 --end 2026-11-30
+uv run src/collect.py check-times
+uv run src/collect.py forecast --dry-run
+uv run src/collect.py forecast
+uv run src/collect.py export --outcomes real
 ```
 
 ## Reference
