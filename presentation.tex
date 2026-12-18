@@ -239,34 +239,6 @@
 \end{frame}
 
 % -------------------------------------------------------------------------
-% SLIDE 4: Context — Inside Prophet Arena (~1.2 min)
-% -------------------------------------------------------------------------
-\begin{frame}{Inside Prophet Arena: Scope, Setup \& Patterns}
-  \begin{columns}[T,onlytextwidth]
-    \begin{column}{0.48\textwidth}
-      \textbf{\color{Navy}Benchmark Composition}
-      \begin{itemize}\setlength\itemsep{0.35em}\small
-        \item \textbf{Domains:} Mostly \textbf{sports (76\%)}, alongside politics, economics, crypto, and entertainment.
-        \item \textbf{Structure:} Each Kalshi event contains one or more binary markets, averaged with equal weight per event.
-        \item \textbf{23 LLMs:} Covers both closed and open-weight frontier models, all given identical GPT-4o-retrieved news and a live price snapshot.
-      \end{itemize}
-    \end{column}
-
-    \begin{column}{0.48\textwidth}
-      \textbf{\color{Teal}Key Behavioral Patterns}
-      \begin{itemize}\setlength\itemsep{0.18em}\small
-        \item \textbf{Horizon effect:} LLMs are competitive far from resolution, but lag the market near resolution.
-        \item \textbf{Conservatism:} LLM probabilities are generally less extreme than raw market prices.
-        \item \textbf{Metric decoupling:} Strong Brier score and low ECE do not translate into profitable betting.
-      \end{itemize}
-
-      \vspace{0.05em}
-      \callout[Navy]{\footnotesize\textbf{Paper's takeaway:} Predictive intelligence requires evaluating accuracy, calibration, and decision utility jointly.}
-    \end{column}
-  \end{columns}
-\end{frame}
-
-% -------------------------------------------------------------------------
 % SLIDE 5: Paper's Main Results (~1.5 min)
 % -------------------------------------------------------------------------
 \begin{frame}{Main Results: Near-Tie with the Market, Driven by Prices}
