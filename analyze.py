@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
 """
-analyze.py — Complete statistical analysis for:
-  "Do LLM Forecasts Add Information Beyond Prediction-Market Prices?"
+Statistical analysis for "Do LLM Forecasts Add Information Beyond
+Prediction-Market Prices?".
 
-Implements all analyses specified in analysis_plan.md:
-  - Sample flow, descriptive statistics, and missingness (§3.8, §4.3)
-  - H1 (Primary): Forecast-encompassing logistic regression + H1-joint + LODO-CV + Power/MDE (§6)
-  - H2: Paired Diebold-Mariano tests (Brier & Log score, Holm-adjusted) + skill scores (§7.1)
-  - H3: Anchoring regression + cluster-bootstrap comparison of w_LLM vs w* (§7.2)
-  - H4: CORP reliability diagrams, Murphy decomposition (BS & LS), cluster-bootstrap CIs, binned ECE (§7.3)
-  - H5: Market calibration regression + joint test + LODO-CV recalibrated market comparison (§7.4)
-  - Robustness checks 1-7, including score wild cluster bootstrap (9,999 Rademacher draws) (§8)
-  - Exploratory analyses E1 (Betting), E2 (Heterogeneity), E3 (Lead time),
-    E4 (Test-retest noise), E5 (Second model M2 & M1+M2 ensemble) (§9)
+Runs descriptives, H1 (encompassing regression + LODO-CV + power/MDE),
+H2 (paired Diebold-Mariano tests, Holm-adjusted), H5 (market calibration),
+robustness checks (including score wild cluster bootstrap), and exploratory
+analyses E1-E5.
 
 Usage:
-  .venv/bin/python analyze.py --outcomes real --out-dir results
-  .venv/bin/python analyze.py --outcomes permuted --out-dir results_permuted
+  python analyze.py --outcomes real --out-dir results
+  python analyze.py --outcomes permuted --out-dir results_permuted
 """
 
 from __future__ import annotations
@@ -36,15 +30,12 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
-from scipy.optimize import isotonic_regression
 
 SEED = 20261201
 warnings.filterwarnings("ignore", category=FutureWarning)
 
 
-# ---------------------------------------------------------------------------
-# Core mathematical helpers (§5)
-# ---------------------------------------------------------------------------
+# Core math & inference helpers
 
 def clip_prob(p: np.ndarray, eps: float = 0.01) -> np.ndarray:
     return np.clip(np.asarray(p, dtype=float), eps, 1.0 - eps)
@@ -70,18 +61,6 @@ def log_score(p: np.ndarray, y: np.ndarray, eps: float = 0.01) -> np.ndarray:
     pc = clip_prob(p, eps=eps)
     y = np.asarray(y, dtype=float)
     return -(y * np.log(pc) + (1.0 - y) * np.log(1.0 - pc))
-
-
-def log_score_unclipped(p: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Exact log score with 0 * log(0) = 0, used for PAV isotonic probabilities."""
-    p = np.asarray(p, dtype=float)
-    y = np.asarray(y, dtype=float)
-    out = np.zeros_like(y, dtype=float)
-    m1 = y == 1.0
-    m0 = y == 0.0
-    out[m1] = -np.log(np.clip(p[m1], 1e-15, 1.0))
-    out[m0] = -np.log(np.clip(1.0 - p[m0], 1e-15, 1.0))
-    return out
 
 
 def holm_bonferroni(pvals: list[float]) -> list[float]:
@@ -226,104 +205,7 @@ def score_wild_cluster_bootstrap_logit(
     }
 
 
-# ---------------------------------------------------------------------------
-# CORP Reliability & Murphy Decomposition (§7.3)
-# ---------------------------------------------------------------------------
-
-def pav_isotonic(p: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Exact Pool-Adjacent-Violators isotonic regression (0.0 diff vs sklearn, ~50x faster)."""
-    p = np.asarray(p, dtype=float)
-    y = np.asarray(y, dtype=float)
-    order = np.argsort(p, kind="mergesort")
-    _, idx, counts = np.unique(p[order], return_inverse=True, return_counts=True)
-    y_sum = np.bincount(idx, weights=y[order])
-    res = isotonic_regression(y_sum / counts, weights=counts)
-    out = np.empty_like(p, dtype=float)
-    out[order] = np.clip(res.x[idx], 0.0, 1.0)
-    return out
-
-
-def murphy_decomposition(p: np.ndarray, y: np.ndarray, eps: float = 0.01) -> dict[str, Any]:
-    """
-    Exact CORP (PAV isotonic) Murphy decomposition for both Brier score and Log score.
-    S_bar = MCB - DSC + UNC
-    """
-    p = np.asarray(p, dtype=float)
-    y = np.asarray(y, dtype=float)
-    p_iso = pav_isotonic(p, y)
-
-    y_bar = float(np.mean(y))
-    y_bar_arr = np.full_like(y, y_bar)
-
-    # Brier score
-    bs_raw = float(np.mean(brier_score(p, y)))
-    bs_iso = float(np.mean(brier_score(p_iso, y)))
-    bs_unc = float(np.mean(brier_score(y_bar_arr, y)))
-    bs_mcb = bs_raw - bs_iso
-    bs_dsc = bs_unc - bs_iso
-
-    # Log score (using clipped raw p as defined in §5, and exact unclipped PAV for iso)
-    ls_raw = float(np.mean(log_score(p, y, eps=eps)))
-    ls_iso = float(np.mean(log_score_unclipped(p_iso, y)))
-    ls_unc = float(np.mean(log_score_unclipped(y_bar_arr, y)))
-    ls_mcb = ls_raw - ls_iso
-    ls_dsc = ls_unc - ls_iso
-
-    return {
-        "p_iso": p_iso,
-        "brier": {"score": bs_raw, "mcb": bs_mcb, "dsc": bs_dsc, "unc": bs_unc, "iso_score": bs_iso},
-        "log": {"score": ls_raw, "mcb": ls_mcb, "dsc": ls_dsc, "unc": ls_unc, "iso_score": ls_iso},
-    }
-
-
-def corp_consistency_bands(
-    p: np.ndarray,
-    n_boot: int = 1000,
-    level: float = 0.90,
-    seed: int = SEED,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    90% consistency bands under H0 of perfect calibration (Dimitriadis et al., 2021).
-    Returns sorted unique p, lower band, upper band.
-    """
-    p = np.asarray(p, dtype=float)
-    order = np.argsort(p, kind="mergesort")
-    p_sorted = p[order]
-    uniq_p, inv_idx, counts = np.unique(p_sorted, return_inverse=True, return_counts=True)
-
-    rng = np.random.default_rng(seed)
-    draws = np.empty((n_boot, len(uniq_p)), dtype=float)
-    for b in range(n_boot):
-        y_sim = rng.binomial(1, p_sorted).astype(float)
-        y_sum = np.bincount(inv_idx, weights=y_sim)
-        draws[b] = np.clip(isotonic_regression(y_sum / counts, weights=counts).x, 0.0, 1.0)
-
-    alpha = (1.0 - level) / 2.0
-    lo = np.quantile(draws, alpha, axis=0)
-    hi = np.quantile(draws, 1.0 - alpha, axis=0)
-    return uniq_p, lo, hi
-
-
-def binned_ece(p: np.ndarray, y: np.ndarray, n_bins: int = 10) -> float:
-    p = np.asarray(p, dtype=float)
-    y = np.asarray(y, dtype=float)
-    edges = np.linspace(0.0, 1.0, n_bins + 1)
-    ece = 0.0
-    n = len(p)
-    for k in range(n_bins):
-        if k < n_bins - 1:
-            mask = (p >= edges[k]) & (p < edges[k + 1])
-        else:
-            mask = (p >= edges[k]) & (p <= edges[k + 1])
-        cnt = int(np.sum(mask))
-        if cnt > 0:
-            ece += (cnt / n) * abs(float(np.mean(y[mask])) - float(np.mean(p[mask])))
-    return float(ece)
-
-
-# ---------------------------------------------------------------------------
-# Analysis stages
-# ---------------------------------------------------------------------------
+# Data loading & analysis functions
 
 def load_data(data_dir: Path, outcomes_mode: str, sample_filter: str) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     csv_path = data_dir / f"analysis_dataset_{outcomes_mode}.csv"
@@ -478,7 +360,7 @@ def run_h1(
     # H1-joint: (beta_0, beta_1, beta_2) = (0, 1, 0)
     joint = wald_joint_test(res.params.to_numpy(), res.cov_params().to_numpy(), np.array([0.0, 1.0, 0.0]))
 
-    # §6.3 Power / MDE
+    # Power / MDE
     pi_hat = res.predict(X_df).to_numpy(dtype=float)
     w_bar = float(np.mean(pi_hat * (1.0 - pi_hat)))
     # Residual variance of z given x
@@ -516,7 +398,7 @@ def run_h1(
         },
     }
 
-    # §6.2 Leave-one-date-out CV
+    # Leave-one-date-out CV
     if run_cv:
         uniq_dates = sorted(sub["date"].unique())
         pred_a = np.empty(len(sub), dtype=float)
@@ -610,181 +492,6 @@ def run_h2(
     return results
 
 
-def run_h3(
-    df: pd.DataFrame,
-    model_key: str = "M1",
-    eps: float = 0.01,
-    n_boot: int = 2000,
-    seed: int = SEED,
-) -> dict[str, Any]:
-    """Anchoring regression m = a + b*x + c*z + e and cluster bootstrap for w_LLM - w*."""
-    mask = valid_mask(df, model_key, "blind") & valid_mask(df, model_key, "market")
-    sub = df[mask].copy()
-
-    y = sub["y"].to_numpy(dtype=float)
-    q = sub["mid"].to_numpy(dtype=float)
-    pb = sub[f"p_blind_{model_key}"].to_numpy(dtype=float)
-    pm = sub[f"p_market_{model_key}"].to_numpy(dtype=float)
-    dates = sub["date"].to_numpy()
-    groups = pd.factorize(dates)[0]
-
-    x = logit(q, eps=eps)
-    z = logit(pb, eps=eps)
-    m = logit(pm, eps=eps)
-
-    X_df = pd.DataFrame({"const": 1.0, "x_market": x, "z_blind": z})
-    ols = sm.OLS(m, X_df).fit(cov_type="cluster", cov_kwds={"groups": groups, "use_correction": True})
-    lgt = fit_logit_clustered(y, X_df, dates, cov_type="cluster")
-
-    b_hat = float(ols.params["x_market"])
-    c_hat = float(ols.params["z_blind"])
-    w_llm = b_hat / (b_hat + c_hat)
-
-    beta1 = float(lgt.params["x_market"])
-    beta2 = float(lgt.params["z_blind"])
-    w_star = beta1 / (beta1 + beta2)
-    diff_w = w_llm - w_star
-
-    # Cluster bootstrap over dates (2,000 replicates)
-    uniq_g = np.unique(groups)
-    G = len(uniq_g)
-    idx_by_g = [np.where(groups == g)[0] for g in uniq_g]
-    X_mat = X_df.to_numpy(dtype=float)
-
-    rng = np.random.default_rng(seed)
-    boot_w_llm = np.empty(n_boot, dtype=float)
-    boot_w_star = np.empty(n_boot, dtype=float)
-    boot_diff = np.empty(n_boot, dtype=float)
-
-    for b_idx in range(n_boot):
-        sampled_g = rng.integers(0, G, size=G)
-        rows = np.concatenate([idx_by_g[g] for g in sampled_g])
-        Xb = X_mat[rows]
-        mb = m[rows]
-        yb = y[rows]
-        # OLS
-        coef_ols = np.linalg.lstsq(Xb, mb, rcond=None)[0]
-        wl = coef_ols[1] / (coef_ols[1] + coef_ols[2])
-        # Logit
-        coef_lgt = fast_logit_mle(Xb, yb)
-        ws = coef_lgt[1] / (coef_lgt[1] + coef_lgt[2])
-        boot_w_llm[b_idx] = wl
-        boot_w_star[b_idx] = ws
-        boot_diff[b_idx] = wl - ws
-
-    ci_w_llm = [float(np.quantile(boot_w_llm, 0.025)), float(np.quantile(boot_w_llm, 0.975))]
-    ci_w_star = [float(np.quantile(boot_w_star, 0.025)), float(np.quantile(boot_w_star, 0.975))]
-    ci_diff = [float(np.quantile(boot_diff, 0.025)), float(np.quantile(boot_diff, 0.975))]
-
-    ci_ols = ols.conf_int()
-    return {
-        "n": int(len(sub)),
-        "n_clusters": int(G),
-        "ols_params": {k: float(v) for k, v in ols.params.to_dict().items()},
-        "ols_se": {k: float(v) for k, v in ols.bse.to_dict().items()},
-        "ols_p_value": {k: float(v) for k, v in ols.pvalues.to_dict().items()},
-        "ols_ci_95": {k: [float(ci_ols.loc[k, 0]), float(ci_ols.loc[k, 1])] for k in X_df.columns},
-        "ols_r2": float(ols.rsquared),
-        "w_llm": float(w_llm),
-        "w_llm_ci_95": ci_w_llm,
-        "beta1": beta1,
-        "beta2": beta2,
-        "w_star": float(w_star),
-        "w_star_ci_95": ci_w_star,
-        "w_diff_llm_minus_star": float(diff_w),
-        "w_diff_ci_95": ci_diff,
-        "note_beta2_nonpositive": bool(beta2 <= 0),
-        "descriptive": {
-            "mean_abs_pm_minus_q": float(np.mean(np.abs(pm - q))),
-            "median_abs_pm_minus_q": float(np.median(np.abs(pm - q))),
-            "mean_abs_pb_minus_q": float(np.mean(np.abs(pb - q))),
-            "median_abs_pb_minus_q": float(np.median(np.abs(pb - q))),
-            "copying_rate_le_001": float(np.mean(np.abs(pm - q) <= 0.01)),
-            "copying_rate_le_002": float(np.mean(np.abs(pm - q) <= 0.02)),
-            "corr_pm_q": float(np.corrcoef(pm, q)[0, 1]),
-            "corr_pb_q": float(np.corrcoef(pb, q)[0, 1]),
-        },
-    }
-
-
-def run_h4(
-    df: pd.DataFrame,
-    model_key: str = "M1",
-    eps: float = 0.01,
-    n_boot: int = 2000,
-    seed: int = SEED,
-) -> dict[str, Any]:
-    """CORP Murphy decomposition (BS & LS), binned ECE (5, 10, 20), and cluster bootstrap for MCB/DSC diffs."""
-    mask = valid_mask(df, model_key, "blind") & valid_mask(df, model_key, "market")
-    sub = df[mask].copy()
-    y = sub["y"].to_numpy(dtype=float)
-    q = sub["mid"].to_numpy(dtype=float)
-    pb = sub[f"p_blind_{model_key}"].to_numpy(dtype=float)
-    pm = sub[f"p_market_{model_key}"].to_numpy(dtype=float)
-    dates = sub["date"].to_numpy()
-    groups = pd.factorize(dates)[0]
-
-    series_map = {"market": q, "blind": pb, "market_llm": pm}
-    point: dict[str, Any] = {}
-    for name, p in series_map.items():
-        md = murphy_decomposition(p, y, eps=eps)
-        point[name] = {
-            "brier": md["brier"],
-            "log": md["log"],
-            "ece_5": binned_ece(p, y, n_bins=5),
-            "ece_10": binned_ece(p, y, n_bins=10),
-            "ece_20": binned_ece(p, y, n_bins=20),
-        }
-
-    # Cluster bootstrap over dates for MCB and DSC differences vs market
-    uniq_g = np.unique(groups)
-    G = len(uniq_g)
-    idx_by_g = [np.where(groups == g)[0] for g in uniq_g]
-    rng = np.random.default_rng(seed)
-
-    diffs_boot = {
-        cond: {
-            metric: {"mcb": np.empty(n_boot), "dsc": np.empty(n_boot)}
-            for metric in ["brier", "log"]
-        }
-        for cond in ["blind", "market_llm"]
-    }
-
-    for b_idx in range(n_boot):
-        sampled_g = rng.integers(0, G, size=G)
-        rows = np.concatenate([idx_by_g[g] for g in sampled_g])
-        yb = y[rows]
-        md_q = murphy_decomposition(q[rows], yb, eps=eps)
-        md_b = murphy_decomposition(pb[rows], yb, eps=eps)
-        md_m = murphy_decomposition(pm[rows], yb, eps=eps)
-        for cond, md_c in [("blind", md_b), ("market_llm", md_m)]:
-            for metric in ["brier", "log"]:
-                diffs_boot[cond][metric]["mcb"][b_idx] = md_c[metric]["mcb"] - md_q[metric]["mcb"]
-                diffs_boot[cond][metric]["dsc"][b_idx] = md_c[metric]["dsc"] - md_q[metric]["dsc"]
-
-    diffs_summary: dict[str, Any] = {}
-    for cond in ["blind", "market_llm"]:
-        diffs_summary[cond] = {}
-        for metric in ["brier", "log"]:
-            diffs_summary[cond][metric] = {}
-            for comp in ["mcb", "dsc"]:
-                est = point[cond][metric][comp] - point["market"][metric][comp]
-                arr = diffs_boot[cond][metric][comp]
-                diffs_summary[cond][metric][comp] = {
-                    "diff_vs_market": float(est),
-                    "ci_95": [float(np.quantile(arr, 0.025)), float(np.quantile(arr, 0.975))],
-                    "se_boot": float(np.std(arr, ddof=1)),
-                }
-
-    return {
-        "n_common": int(len(sub)),
-        "n_clusters": int(G),
-        "n_boot": int(n_boot),
-        "forecasters": point,
-        "diffs_vs_market": diffs_summary,
-    }
-
-
 def run_h5(df: pd.DataFrame, eps: float = 0.01) -> dict[str, Any]:
     """Market calibration logit P(y=1) = alpha + gamma * x, joint test, and LODO-CV recalibrated market."""
     sub = df.dropna(subset=["y", "mid"]).copy()
@@ -850,7 +557,7 @@ def run_h5(df: pd.DataFrame, eps: float = 0.01) -> dict[str, Any]:
 
 
 def run_robustness(df: pd.DataFrame, primary_h1: dict[str, Any]) -> dict[str, Any]:
-    """Robustness checks 1-7 from §8 applied to H1 and H2."""
+    """Robustness checks applied to H1 and H2."""
     m1_ok = valid_mask(df, "M1", "blind")
     df_m1 = df[m1_ok].copy()
 
@@ -912,10 +619,10 @@ def run_robustness(df: pd.DataFrame, primary_h1: dict[str, Any]) -> dict[str, An
     samples_present = sorted(df["sample"].dropna().unique().tolist())
     checks["7_sample_b_and_pooled"] = {
         "samples_present": samples_present,
-        "note": "Only Sample A (Nov 1-30, 2026) is collected so far; Sample B (Dec 11-31) will be collected Jan 1-2.",
+        "note": "Only Sample A (Nov 1-30, 2026) is present in this dataset.",
     }
 
-    # Robustness verdict per §8
+    # Verdict: sign and alpha=0.05 agreement across checks 1-5
     prim_sign = 1 if primary_h1["params"]["z_blind"] > 0 else -1
     prim_sig = primary_h1["p_value"]["z_blind"] < 0.05
     comparable = [
@@ -937,16 +644,11 @@ def run_robustness(df: pd.DataFrame, primary_h1: dict[str, Any]) -> dict[str, An
 
 def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, seed: int = SEED) -> dict[str, Any]:
     """
-    E1: 3-way betting profitability comparison ($1 stake, Yes at ask, No at 1 - bid, before fees).
-    Compares on the common valid sample:
-      1. market_price: betting using the market midpoint q
-      2. market:       LLM knowing the market price (p^M)
-      3. blind:        LLM not knowing the market price (p^B)
-    Across four betting rules:
-      - favorite_rule:    bet $1 on Yes if p > 0.5, No if p < 0.5, else abstain
-      - kelly_allocation: stake clip(p) on Yes at ask and 1 - clip(p) on No at 1 - bid
-      - edge_rule:        buy Yes if p > ask, buy No if p < bid, else abstain (Market = cash benchmark)
-      - paper_rule:       buy Yes if p > mid, buy No if p < mid, else abstain (Market = cash benchmark)
+    3-way betting comparison ($1 stake, Yes at ask, No at 1 - bid, before fees).
+    Compares market midpoint q, price-informed LLM (p^M), and blind LLM (p^B)
+    under two rules on the common valid sample:
+      - favorite_rule: bet $1 on Yes if p > 0.5, No if p < 0.5, else abstain
+      - edge_rule:     buy Yes if p > ask, buy No if p < bid, else abstain
     """
     common_mask = (
         valid_mask(df, model_key, "blind")
@@ -972,7 +674,7 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
     idx_by_g = [np.where(groups == g)[0] for g in uniq_g]
     uniq_dates_sorted = sorted(sub["date"].unique().tolist())
 
-    # Pre-draw shared cluster-bootstrap indices so paired differences use identical resamples
+    # Shared cluster-bootstrap indices so paired differences use identical resamples
     rng = np.random.default_rng(seed)
     boot_rows = [
         np.concatenate([idx_by_g[g] for g in rng.integers(0, G, size=G)])
@@ -986,69 +688,46 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
     }
     rules = ["favorite_rule", "edge_rule"]
 
-    def compute_rule_returns(p: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    def compute_rule_returns(p: np.ndarray, rule: str) -> tuple[np.ndarray, np.ndarray]:
         if rule == "favorite_rule":
             buy_yes = p > 0.5
             buy_no = p < 0.5
-            bet_mask = buy_yes | buy_no
-            ret = np.zeros_like(y)
-            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
-            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
-            return ret, bet_mask, None
-        if rule == "edge_rule":
+        elif rule == "edge_rule":
             buy_yes = p > ask
             buy_no = p < bid
-            bet_mask = buy_yes | buy_no
-            ret = np.zeros_like(y)
-            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
-            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
-            return ret, bet_mask, None
-        if rule == "paper_rule":
-            buy_yes = p > mid
-            buy_no = p < mid
-            bet_mask = buy_yes | buy_no
-            ret = np.zeros_like(y)
-            ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
-            ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
-            return ret, bet_mask, None
-        if rule == "kelly_allocation":
-            pc = clip_prob(p, eps=0.01)
-            wealth = pc * (y / ask) + (1.0 - pc) * ((1.0 - y) / (1.0 - bid))
-            ret = wealth - 1.0
-            log_ret = np.log(np.clip(wealth, 1e-12, None))
-            return ret, np.ones(len(y), dtype=bool), log_ret
-        raise ValueError(f"Unknown rule: {rule}")
+        else:
+            raise ValueError(f"Unknown rule: {rule}")
+        bet_mask = buy_yes | buy_no
+        ret = np.zeros_like(y)
+        ret[buy_yes] = y[buy_yes] / ask[buy_yes] - 1.0
+        ret[buy_no] = (1.0 - y[buy_no]) / (1.0 - bid[buy_no]) - 1.0
+        return ret, bet_mask
 
-    def eval_strategy(ret_per_game: np.ndarray, bet_mask: np.ndarray, log_ret: np.ndarray | None = None) -> dict[str, Any]:
+    def eval_strategy(ret_per_game: np.ndarray, bet_mask: np.ndarray) -> dict[str, Any]:
         bet_rate = float(np.mean(bet_mask))
         n_bets = int(np.sum(bet_mask))
         total_profit = float(np.sum(ret_per_game))
         mean_ret_all = float(np.mean(ret_per_game))
         mean_ret_bet = float(np.mean(ret_per_game[bet_mask])) if n_bets > 0 else float("nan")
-        mean_lr = float(np.mean(log_ret)) if log_ret is not None else None
 
-        # Daily mean return Sharpe ratio across dates
         daily_means = np.array([float(np.mean(ret_per_game[dates == d])) for d in uniq_dates_sorted], dtype=float)
         daily_sd = float(np.std(daily_means, ddof=1)) if len(daily_means) > 1 else 0.0
         daily_sharpe = float(np.mean(daily_means) / daily_sd) if daily_sd > 1e-12 else float("nan")
 
         b_ret_bet = np.empty(n_boot, dtype=float)
         b_ret_all = np.empty(n_boot, dtype=float)
-        b_lr = np.empty(n_boot, dtype=float) if log_ret is not None else None
         for i, rows in enumerate(boot_rows):
             bm = bet_mask[rows]
             rb = ret_per_game[rows]
             b_ret_all[i] = float(np.mean(rb))
             b_ret_bet[i] = float(np.mean(rb[bm])) if np.any(bm) else np.nan
-            if log_ret is not None and b_lr is not None:
-                b_lr[i] = float(np.mean(log_ret[rows]))
 
         ci_bet = (
             [float(np.nanquantile(b_ret_bet, 0.025)), float(np.nanquantile(b_ret_bet, 0.975))]
             if np.any(~np.isnan(b_ret_bet))
             else [float("nan"), float("nan")]
         )
-        res = {
+        return {
             "n_games": int(len(y)),
             "n_bets": n_bets,
             "bet_rate": bet_rate,
@@ -1060,11 +739,6 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
             "ci_95_return_per_game": [float(np.quantile(b_ret_all, 0.025)), float(np.quantile(b_ret_all, 0.975))],
             "daily_sharpe": daily_sharpe,
         }
-        if mean_lr is not None and b_lr is not None:
-            res["mean_log_return"] = mean_lr
-            res["ci_95_log_return"] = [float(np.quantile(b_lr, 0.025)), float(np.quantile(b_lr, 0.975))]
-            res["cumulative_log_return"] = float(np.sum(log_ret))
-        return res
 
     def compare_pair(r_a: np.ndarray, r_b: np.ndarray) -> dict[str, Any]:
         diff = r_a - r_b
@@ -1088,8 +762,7 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
             "ci_95_boot": [float(np.quantile(b_diff, 0.025)), float(np.quantile(b_diff, 0.975))],
         }
 
-    # Compute returns for all (strategy, rule) combinations
-    raw_returns: dict[str, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray | None]]] = {
+    raw_returns: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {
         strat: {rule: compute_rule_returns(p, rule) for rule in rules}
         for strat, p in strategies_p.items()
     }
@@ -1105,30 +778,21 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
             for rule in rules
         }
 
-    # Pairwise 3-way comparisons (on return_per_game, plus log_return for Kelly)
     pairwise: dict[str, Any] = {}
     ranking: dict[str, Any] = {}
     daily_cum_pnl: dict[str, Any] = {"dates": uniq_dates_sorted}
 
     for rule in rules:
-        r_mkt_p, _, lr_mkt_p = raw_returns["market_price"][rule]
-        r_mkt_l, _, lr_mkt_l = raw_returns["market"][rule]
-        r_blind, _, lr_blind = raw_returns["blind"][rule]
+        r_mkt_p, _ = raw_returns["market_price"][rule]
+        r_mkt_l, _ = raw_returns["market"][rule]
+        r_blind, _ = raw_returns["blind"][rule]
 
-        pw_rule: dict[str, Any] = {
+        pairwise[rule] = {
             "blind_minus_market_price": compare_pair(r_blind, r_mkt_p),
             "market_llm_minus_market_price": compare_pair(r_mkt_l, r_mkt_p),
             "market_llm_minus_blind": compare_pair(r_mkt_l, r_blind),
         }
-        if rule == "kelly_allocation" and lr_mkt_p is not None and lr_mkt_l is not None and lr_blind is not None:
-            pw_rule["log_return"] = {
-                "blind_minus_market_price": compare_pair(lr_blind, lr_mkt_p),
-                "market_llm_minus_market_price": compare_pair(lr_mkt_l, lr_mkt_p),
-                "market_llm_minus_blind": compare_pair(lr_mkt_l, lr_blind),
-            }
-        pairwise[rule] = pw_rule
 
-        # Rank strategies by mean_return_per_game descending
         ordered = sorted(
             ["market_price", "market", "blind"],
             key=lambda s: out[s][rule]["mean_return_per_game"],
@@ -1140,16 +804,7 @@ def run_e1_betting(df: pd.DataFrame, model_key: str = "M1", n_boot: int = 2000, 
             "best_mean_return_per_game": out[ordered[0]][rule]["mean_return_per_game"],
             "best_total_profit": out[ordered[0]][rule]["total_profit"],
         }
-        if rule == "kelly_allocation":
-            ordered_lr = sorted(
-                ["market_price", "market", "blind"],
-                key=lambda s: out[s][rule]["mean_log_return"],
-                reverse=True,
-            )
-            ranking[rule]["order_by_log_return"] = ordered_lr
-            ranking[rule]["best_strategy_log_return"] = ordered_lr[0]
 
-        # Daily cumulative P&L ($ on $1/game)
         daily_cum_pnl[rule] = {}
         for strat, r_vec in [("market_price", r_mkt_p), ("market", r_mkt_l), ("blind", r_blind)]:
             daily_sum = [float(np.sum(r_vec[dates == d])) for d in uniq_dates_sorted]
@@ -1308,7 +963,7 @@ def run_e4_retest(df: pd.DataFrame, long_df: pd.DataFrame, eps: float = 0.01) ->
 
 
 def run_e5_second_model_and_ensemble(df: pd.DataFrame, eps: float = 0.01) -> dict[str, Any]:
-    """E5: Repeat H1, H2, H3 for M2 (Qwen3.8-Max) and M1+M2 log-odds ensemble."""
+    """Repeat H1 and H2 for M2 (Qwen3.8-Max) and the M1+M2 log-odds ensemble."""
     out: dict[str, Any] = {}
     if "p_blind_M2" not in df.columns:
         return {"status": "M2_not_present"}
@@ -1343,9 +998,7 @@ def run_e5_second_model_and_ensemble(df: pd.DataFrame, eps: float = 0.01) -> dic
     return out
 
 
-# ---------------------------------------------------------------------------
-# Plotting (Presentation-Ready Figures)
-# ---------------------------------------------------------------------------
+# Figures
 
 def set_plot_style() -> None:
     plt.rcParams.update({
@@ -1364,58 +1017,7 @@ def set_plot_style() -> None:
     })
 
 
-def plot_fig1_corp_reliability(df: pd.DataFrame, h4: dict[str, Any], fig_dir: Path) -> None:
-    mask = valid_mask(df, "M1", "blind") & valid_mask(df, "M1", "market")
-    sub = df[mask].copy()
-    y = sub["y"].to_numpy(dtype=float)
-
-    panels = [
-        ("Market Price ($q$)", sub["mid"].to_numpy(dtype=float), "market", "#1f77b4"),
-        ("M1 BLIND ($p^B$)", sub["p_blind_M1"].to_numpy(dtype=float), "blind", "#d62728"),
-        ("M1 MARKET ($p^M$)", sub["p_market_M1"].to_numpy(dtype=float), "market_llm", "#2ca02c"),
-    ]
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.8), sharey=True)
-    for ax, (title, p, key, color) in zip(axes, panels):
-        order = np.argsort(p)
-        p_s = p[order]
-        md = murphy_decomposition(p, y)
-        p_iso_s = md["p_iso"][order]
-        uniq_p, lo, hi = corp_consistency_bands(p, n_boot=1000, level=0.90, seed=SEED)
-
-        ax.plot([0, 1], [0, 1], "--", color="gray", lw=1.1, label="Perfect calibration")
-        ax.fill_between(uniq_p, lo, hi, color=color, alpha=0.16, label="90% consistency band")
-        ax.step(p_s, p_iso_s, where="post", color=color, lw=2.0, label="CORP (PAV)")
-
-        # Inset histogram at bottom
-        ax_hist = ax.inset_axes([0.0, 0.0, 1.0, 0.16])
-        ax_hist.hist(p, bins=20, range=(0, 1), color=color, alpha=0.25, edgecolor="none")
-        ax_hist.set_xlim(0, 1)
-        ax_hist.axis("off")
-
-        b = h4["forecasters"][key]["brier"]
-        ece10 = h4["forecasters"][key]["ece_10"]
-        txt = (
-            f"BS = {b['score']:.4f}\n"
-            f"MCB = {b['mcb']:.4f}\n"
-            f"DSC = {b['dsc']:.4f}\n"
-            f"ECE(10) = {ece10:.4f}"
-        )
-        ax.text(0.04, 0.96, txt, transform=ax.transAxes, va="top", ha="left",
-                fontsize=9.5, bbox=dict(boxstyle="round,pad=0.35", facecolor="white", alpha=0.88, edgecolor="#cccccc"))
-        ax.set_title(title)
-        ax.set_xlabel("Forecast probability")
-        ax.set_xlim(0, 1)
-        ax.set_ylim(0, 1)
-        ax.legend(loc="lower right", fontsize=8.5, frameon=True)
-
-    axes[0].set_ylabel("Conditional event probability (PAV)")
-    fig.suptitle(f"CORP Reliability Diagrams & Murphy Decomposition (Sample A, N = {len(sub):,})", y=1.02, fontsize=14, fontweight="bold")
-    fig.savefig(fig_dir / "fig1_reliability_corp.png")
-    plt.close(fig)
-
-
-def plot_fig2_lead_time(e3: dict[str, Any], fig_dir: Path) -> None:
+def plot_lead_time(e3: dict[str, Any], fig_dir: Path) -> None:
     labels = ["T-27h", "T-15h", "T-5h"]
     x_pos = np.arange(len(labels))
     cs = e3["common_sample"]
@@ -1445,60 +1047,11 @@ def plot_fig2_lead_time(e3: dict[str, Any], fig_dir: Path) -> None:
     ax2.set_title("Incremental LLM Information by Lead Time")
 
     fig.suptitle(f"Lead-Time Dynamics (Common Sample, N = {e3['n_common']:,})", y=1.02, fontsize=13.5, fontweight="bold")
-    fig.savefig(fig_dir / "fig2_lead_time.png")
+    fig.savefig(fig_dir / "lead_time.png")
     plt.close(fig)
 
 
-def plot_fig3_anchoring(df: pd.DataFrame, h3: dict[str, Any], fig_dir: Path) -> None:
-    mask = valid_mask(df, "M1", "blind") & valid_mask(df, "M1", "market")
-    sub = df[mask].copy()
-    q = sub["mid"].to_numpy(dtype=float)
-    pb = sub["p_blind_M1"].to_numpy(dtype=float)
-    pm = sub["p_market_M1"].to_numpy(dtype=float)
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
-
-    axes[0].scatter(q, pb, s=14, alpha=0.35, color="#d62728", edgecolors="none")
-    axes[0].plot([0, 1], [0, 1], "--", color="black", lw=1.1)
-    axes[0].set_title(f"M1 BLIND vs Market (r = {h3['descriptive']['corr_pb_q']:.2f})")
-    axes[0].set_xlabel("Market midpoint ($q$)")
-    axes[0].set_ylabel("M1 BLIND ($p^B$)")
-    axes[0].set_xlim(0, 1)
-    axes[0].set_ylim(0, 1)
-
-    axes[1].scatter(q, pm, s=14, alpha=0.35, color="#2ca02c", edgecolors="none")
-    axes[1].plot([0, 1], [0, 1], "--", color="black", lw=1.1)
-    copy_pct = 100.0 * h3["descriptive"]["copying_rate_le_001"]
-    axes[1].set_title(f"M1 MARKET vs Market (r = {h3['descriptive']['corr_pm_q']:.2f})")
-    axes[1].set_xlabel("Market midpoint ($q$)")
-    axes[1].set_ylabel("M1 MARKET ($p^M$)")
-    axes[1].text(0.05, 0.92, f"|p^M - q| ≤ 0.01: {copy_pct:.1f}%\nMean |p^M - q| = {h3['descriptive']['mean_abs_pm_minus_q']:.3f}",
-                 transform=axes[1].transAxes, va="top", fontsize=9.5,
-                 bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.9, edgecolor="#ccc"))
-    axes[1].set_xlim(0, 1)
-    axes[1].set_ylim(0, 1)
-
-    # Panel 3: Weight on market (w_LLM vs w*)
-    vals = [h3["w_llm"], h3["w_star"]]
-    los = [h3["w_llm"] - h3["w_llm_ci_95"][0], h3["w_star"] - h3["w_star_ci_95"][0]]
-    his = [h3["w_llm_ci_95"][1] - h3["w_llm"], h3["w_star_ci_95"][1] - h3["w_star"]]
-    axes[2].bar([0, 1], vals, color=["#2ca02c", "#1f77b4"], width=0.5, alpha=0.85)
-    axes[2].errorbar([0, 1], vals, yerr=[los, his], fmt="none", ecolor="black", capsize=6, lw=1.6)
-    axes[2].axhline(1.0, color="gray", ls="--", lw=1.0)
-    axes[2].set_xticks([0, 1])
-    axes[2].set_xticklabels([r"LLM weight ($w_{\mathrm{LLM}}$)", r"Optimal weight ($w^*$)"], fontsize=10.5)
-    axes[2].set_ylabel("Weight on Market Log-Odds")
-    axes[2].set_title("Anchoring: Actual vs Optimal Weight")
-    axes[2].set_ylim(0, max(1.32, max(v + h for v, h in zip(vals, his)) + 0.12))
-    for idx, (v, h) in enumerate(zip(vals, his)):
-        axes[2].text(idx, v + h + 0.03, f"{v:.3f}", ha="center", va="bottom", fontweight="bold")
-
-    fig.suptitle("How Strongly Does the LLM Anchor on Market Prices? (H3)", y=1.02, fontsize=13.5, fontweight="bold")
-    fig.savefig(fig_dir / "fig3_anchoring.png")
-    plt.close(fig)
-
-
-def plot_fig4_scores_comparison(h2_m1: dict[str, Any], h5: dict[str, Any], e5: dict[str, Any], fig_dir: Path) -> None:
+def plot_scores_comparison(h2_m1: dict[str, Any], e5: dict[str, Any], fig_dir: Path) -> None:
     rows = [
         ("M1 BLIND", h2_m1["blind"]["brier"], h2_m1["blind"]["log"]),
         ("M1 MARKET", h2_m1["market"]["brier"], h2_m1["market"]["log"]),
@@ -1524,15 +1077,15 @@ def plot_fig4_scores_comparison(h2_m1: dict[str, Any], h5: dict[str, Any], e5: d
             ax.errorbar(m, yp, xerr=[[l], [h]], fmt="o", color=c, capsize=4, lw=1.8, ms=7)
         ax.set_yticks(y_pos)
         ax.set_yticklabels(labels)
-        ax.set_xlabel("Mean paired difference (LLM − Market; < 0 favors forecaster)")
+        ax.set_xlabel("Mean paired difference (LLM - Market; < 0 favors forecaster)")
         ax.set_title(title)
 
-    fig.suptitle("Paired Diebold–Mariano Score Differences vs Market Midpoint (95% Clustered CIs)", y=1.02, fontsize=13.5, fontweight="bold")
-    fig.savefig(fig_dir / "fig4_scores_and_models.png")
+    fig.suptitle("Paired Diebold-Mariano Score Differences vs Market Midpoint (95% Clustered CIs)", y=1.02, fontsize=13.5, fontweight="bold")
+    fig.savefig(fig_dir / "scores_and_models.png")
     plt.close(fig)
 
 
-def plot_fig5_robustness_and_heterogeneity(
+def plot_robustness_and_heterogeneity(
     h1: dict[str, Any],
     rob: dict[str, Any],
     e2: dict[str, Any],
@@ -1576,12 +1129,12 @@ def plot_fig5_robustness_and_heterogeneity(
         ax.set_title(title)
 
     fig.suptitle("Primary Encompassing Coefficient β₂ Across Specifications and Sports", y=1.02, fontsize=13.5, fontweight="bold")
-    fig.savefig(fig_dir / "fig5_robustness_and_heterogeneity.png")
+    fig.savefig(fig_dir / "robustness_and_heterogeneity.png")
     plt.close(fig)
 
 
-def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
-    """3-way betting profitability comparison: Market Price vs LLM MARKET vs LLM BLIND."""
+def plot_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
+    """3-way betting comparison: Market Price vs LLM MARKET vs LLM BLIND."""
     fig, axes = plt.subplots(1, 3, figsize=(16.5, 4.9))
 
     strategies = [
@@ -1594,7 +1147,6 @@ def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
         ("edge_rule", "Edge\n($p >$ ask / $<$ bid)"),
     ]
 
-    # Panel 1: Mean return per game (%) with 95% cluster-bootstrap CIs
     ax = axes[0]
     y_base = np.arange(len(rule_specs))[::-1]
     offsets = [0.22, 0.0, -0.22]
@@ -1621,7 +1173,6 @@ def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
     ax.set_title("Return per Game Across Rules")
     ax.legend(loc="upper left", fontsize=8.5, frameon=True)
 
-    # Panel 2 & 3: Cumulative P&L ($ on $1/game) over dates for Favorite rule & Edge rule
     dates = e1["daily_cumulative_pnl"]["dates"]
     x_days = np.arange(len(dates))
     tick_idx = np.linspace(0, len(dates) - 1, 5, dtype=int)
@@ -1658,13 +1209,11 @@ def plot_fig6_betting_comparison(e1: dict[str, Any], fig_dir: Path) -> None:
         fontsize=13.5,
         fontweight="bold",
     )
-    fig.savefig(fig_dir / "fig6_betting_comparison.png")
+    fig.savefig(fig_dir / "betting_comparison.png")
     plt.close(fig)
 
 
-# ---------------------------------------------------------------------------
-# Markdown report generator
-# ---------------------------------------------------------------------------
+# Markdown summary output
 
 def fmt_p(p: float) -> str:
     if p < 0.0001:
@@ -1713,7 +1262,7 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     a("")
 
     # 2. H1 Primary
-    a("## 2. Primary Analysis — H1: Forecast-Encompassing Regression (§6)")
+    a("## 2. Primary Analysis (H1: Forecast-Encompassing Regression)")
     a("")
     a(f"Model: $\\text{{logit}}\\,\\pi_i = \\beta_0 + \\beta_1 x_i + \\beta_2 z_i$ on Sample {res['meta']['sample']}, M1 ($N = {h1['n']:,}$, {h1['n_clusters']} date clusters, CR1 SEs).")
     a("")
@@ -1727,13 +1276,13 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     a(f"- **H1-joint** $H_0: (\\beta_0, \\beta_1, \\beta_2) = (0, 1, 0)$: $\\chi^2_3 = {h1['h1_joint']['wald_chi2']:.3f}$, $p = {fmt_p(h1['h1_joint']['p_value'])}$")
     a(f"- **Power / MDE (80%, α=0.05):** analytic SE = {h1['power_mde']['se_analytic']:.4f} (MDE = {h1['power_mde']['mde_80_analytic']:.4f}); realized clustered SE = {h1['power_mde']['se_clustered']:.4f} (MDE = {h1['power_mde']['mde_80_clustered']:.4f})")
     cv = h1["lodo_cv"]
-    a(f"- **LODO-CV (§6.2):** Recalibrated market LS = {cv['mean_ls_market_recal']:.5f}, Combined (x+z) LS = {cv['mean_ls_combined']:.5f}, diff (b − a) = **{cv['ls_diff_b_minus_a']['mean']:+.5f}** (SE = {cv['ls_diff_b_minus_a']['se']:.5f}, p = {fmt_p(cv['ls_diff_b_minus_a']['p_value'])}, 95% CI [{cv['ls_diff_b_minus_a']['ci_lo']:+.5f}, {cv['ls_diff_b_minus_a']['ci_hi']:+.5f}]). Brier diff = {cv['bs_diff_b_minus_a']['mean']:+.5f} (p = {fmt_p(cv['bs_diff_b_minus_a']['p_value'])}).")
+    a(f"- **LODO-CV:** Recalibrated market LS = {cv['mean_ls_market_recal']:.5f}, Combined (x+z) LS = {cv['mean_ls_combined']:.5f}, diff (b - a) = **{cv['ls_diff_b_minus_a']['mean']:+.5f}** (SE = {cv['ls_diff_b_minus_a']['se']:.5f}, p = {fmt_p(cv['ls_diff_b_minus_a']['p_value'])}, 95% CI [{cv['ls_diff_b_minus_a']['ci_lo']:+.5f}, {cv['ls_diff_b_minus_a']['ci_hi']:+.5f}]). Brier diff = {cv['bs_diff_b_minus_a']['mean']:+.5f} (p = {fmt_p(cv['bs_diff_b_minus_a']['p_value'])}).")
     a("")
 
     # 3. H2 Accuracy
-    a("## 3. Secondary Analysis — H2: Paired Diebold–Mariano Accuracy (§7.1)")
+    a("## 3. Secondary Analysis (H2: Paired Diebold-Mariano Accuracy)")
     a("")
-    a("| Condition | Score | N | LLM Mean | Market Mean | Diff (LLM − Mkt) | Clustered SE | p (raw) | p (Holm) | 95% CI | Skill |")
+    a("| Condition | Score | N | LLM Mean | Market Mean | Diff (LLM - Mkt) | Clustered SE | p (raw) | p (Holm) | 95% CI | Skill |")
     a("|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|")
     for cond in ["blind", "market"]:
         for metric in ["brier", "log"]:
@@ -1744,7 +1293,7 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     a("")
 
     # 4. H5 Market calibration
-    a("## 4. Secondary Analysis — H5: Market Calibration (§7.4)")
+    a("## 4. Secondary Analysis (H5: Market Calibration)")
     a("")
     a(f"- $\\hat\\alpha = {h5['alpha']:.4f}$ (SE = {h5['alpha_se']:.4f}, p = {fmt_p(h5['alpha_p'])}, 95% CI [{h5['alpha_ci_95'][0]:.4f}, {h5['alpha_ci_95'][1]:.4f}])")
     a(f"- $\\hat\\gamma = {h5['gamma']:.4f}$ (SE = {h5['gamma_se']:.4f}, p vs 1 = {fmt_p(h5['gamma_p_vs_1'])}, 95% CI [{h5['gamma_ci_95'][0]:.4f}, {h5['gamma_ci_95'][1]:.4f}])")
@@ -1756,8 +1305,8 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
         a(f"- **M1 {cond.upper()} vs Recalibrated Market:** BS diff = {c['brier']['mean']:+.5f} (p = {fmt_p(c['brier']['p_value'])}), LS diff = {c['log']['mean']:+.5f} (p = {fmt_p(c['log']['p_value'])})")
     a("")
 
-    # 7. Robustness
-    a("## 7. Robustness Checks (§8)")
+    # 5. Robustness
+    a("## 5. Robustness Checks")
     a("")
     a("| Check | N | $\\hat\\beta_2$ | SE | p-value | 95% CI |")
     a("|---|---:|---:|---:|---:|---|")
@@ -1771,21 +1320,21 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     ]:
         a(f"| {lbl} | {r['n']} | {r['params']['z_blind']:.4f} | {r['se']['z_blind']:.4f} | {fmt_p(r['p_value']['z_blind'])} | [{r['ci_95']['z_blind'][0]:.4f}, {r['ci_95']['z_blind'][1]:.4f}] |")
     wcb = rob["2_hc1_and_wild_bootstrap"]["wild_cluster_bootstrap"]
-    a(f"| 2b. Score Wild Cluster Bootstrap (9,999 Rademacher) | {h1['n']} | {h1['params']['z_blind']:.4f} | — | {fmt_p(wcb['p_value'])} | score t = {wcb['score_t_obs']:.3f} |")
+    a(f"| 2b. Score Wild Cluster Bootstrap (9,999 Rademacher) | {h1['n']} | {h1['params']['z_blind']:.4f} | - | {fmt_p(wcb['p_value'])} | score t = {wcb['score_t_obs']:.3f} |")
     a("")
-    a(f"- **Check 3 (spread ≤ 0.10):** {rob['3_spread_up_to_010']['note']}")
+    a(f"- **Check 3 (spread <= 0.10):** {rob['3_spread_up_to_010']['note']}")
     a(f"- **Check 6 (fallbacks):** {rob['6_include_fallbacks']['note']}")
     a(f"- **Check 7 (Sample B / pooled):** {rob['7_sample_b_and_pooled']['note']}")
-    a(f"- **Robustness verdict (§8):** All applicable checks 1–5 match primary sign & α=0.05 decision = **{rob['verdict']['all_applicable_checks_1_to_5_match']}**.")
+    a(f"- **Verdict:** All applicable checks 1-5 match primary sign and alpha=0.05 decision = **{rob['verdict']['all_applicable_checks_1_to_5_match']}**.")
     a("")
 
-    # 8. Exploratory E1-E5
-    a("## 8. Exploratory Analyses (§9 — No Confirmatory Claims)")
+    # 6. Exploratory E1-E5
+    a("## 6. Exploratory Analyses (E1-E5)")
     a("")
-    a(f"### E1. 3-Way Betting Profitability Comparison ($1 stake, Yes at ask, No at 1 − bid, before fees; common N = {e1['n_common']:,})")
+    a(f"### E1. 3-Way Betting Profitability Comparison ($1 stake, Yes at ask, No at 1 - bid, before fees; common N = {e1['n_common']:,})")
     a("")
-    a("| Rule | Strategy | Bet rate | Total P&L ($) | Mean return / $ staked (95% CI) | Mean return / game (95% CI) | Daily Sharpe | Mean log return (95% CI) |")
-    a("|---|---|---:|---:|---|---|---:|---|")
+    a("| Rule | Strategy | Bet rate | Total P&L ($) | Mean return / $ staked (95% CI) | Mean return / game (95% CI) | Daily Sharpe |")
+    a("|---|---|---:|---:|---|---|---:|")
     strat_labels = [
         ("market_price", "Market Price ($q$)"),
         ("market", "M1 MARKET ($p^M$)"),
@@ -1801,21 +1350,20 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
             ret_staked_str = (
                 f"{100*s['mean_return_per_dollar_staked']:+.2f}% [{100*s['ci_95_return_per_dollar_staked'][0]:+.2f}%, {100*s['ci_95_return_per_dollar_staked'][1]:+.2f}%]"
                 if not math.isnan(s["mean_return_per_dollar_staked"])
-                else "— (abstain)"
+                else "- (abstain)"
             )
             ret_game_str = f"{100*s['mean_return_per_game']:+.2f}% [{100*s['ci_95_return_per_game'][0]:+.2f}%, {100*s['ci_95_return_per_game'][1]:+.2f}%]"
-            sharpe_str = f"{s['daily_sharpe']:+.3f}" if not math.isnan(s["daily_sharpe"]) else "—"
-            lr_str = f"{s['mean_log_return']:+.4f} [{s['ci_95_log_return'][0]:+.4f}, {s['ci_95_log_return'][1]:+.4f}]" if "mean_log_return" in s else "—"
-            a(f"| {r_lbl} | {s_lbl} | {100*s['bet_rate']:.1f}% | {s['total_profit']:+.2f} | {ret_staked_str} | {ret_game_str} | {sharpe_str} | {lr_str} |")
+            sharpe_str = f"{s['daily_sharpe']:+.3f}" if not math.isnan(s["daily_sharpe"]) else "-"
+            a(f"| {r_lbl} | {s_lbl} | {100*s['bet_rate']:.1f}% | {s['total_profit']:+.2f} | {ret_staked_str} | {ret_game_str} | {sharpe_str} |")
     a("")
     a("**Paired 3-Way Return Differences per Game (CR1 date-clustered SEs & 95% cluster-bootstrap CIs):**")
     a("")
     a("| Rule | Comparison | Diff / game | Clustered SE | p-value | 95% Boot CI | Most profitable |")
     a("|---|---|---:|---:|---:|---|---|")
     pair_labels = [
-        ("blind_minus_market_price", "M1 BLIND − Market ($q$)"),
-        ("market_llm_minus_market_price", "M1 MARKET − Market ($q$)"),
-        ("market_llm_minus_blind", "M1 MARKET − M1 BLIND"),
+        ("blind_minus_market_price", "M1 BLIND - Market ($q$)"),
+        ("market_llm_minus_market_price", "M1 MARKET - Market ($q$)"),
+        ("market_llm_minus_blind", "M1 MARKET - M1 BLIND"),
     ]
     strat_name_map = {"market_price": "Market ($q$)", "market": "M1 MARKET", "blind": "M1 BLIND"}
     for r_key, r_lbl in rule_labels:
@@ -1847,12 +1395,12 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
         a(f"| {lbl} | {r2['mean_market']:.5f} | {r2['mean_llm']:.5f} | {r2['mean']:+.5f} | {fmt_p(r2['p_value'])} | {r1['params']['z_blind']:.4f} | {r1['se']['z_blind']:.4f} | {fmt_p(r1['p_value']['z_blind'])} |")
     a("")
 
-    a("### E4. Test–Retest Noise (4 BLIND Draws on 10% Subsample)")
+    a("### E4. Test-Retest Noise (4 BLIND Draws on 10% Subsample)")
     a("")
     for mk, r in e4.items():
         if not isinstance(r, dict) or "icc_1_1_logit" not in r:
             continue
-        a(f"- **{mk}** ($N = {r['n_retest_games']}$ games): ICC(1,1) on $z$ = **{r['icc_1_1_logit']:.4f}** (within-game SD: {r['within_game_sd_logit']:.4f} logit / {r['within_game_sd_prob']:.4f} prob). Single draw BS = {r['single_draw']['brier']:.5f} → 4-draw prob avg BS = {r['avg_4_prob']['brier']:.5f} (diff = {r['avg_4_prob']['dm_brier_vs_single']['mean']:+.5f}, p = {fmt_p(r['avg_4_prob']['dm_brier_vs_single']['p_value'])}); 4-draw logit avg BS = {r['avg_4_logit']['brier']:.5f} (diff = {r['avg_4_logit']['dm_brier_vs_single']['mean']:+.5f}, p = {fmt_p(r['avg_4_logit']['dm_brier_vs_single']['p_value'])}).")
+        a(f"- **{mk}** ($N = {r['n_retest_games']}$ games): ICC(1,1) on $z$ = **{r['icc_1_1_logit']:.4f}** (within-game SD: {r['within_game_sd_logit']:.4f} logit / {r['within_game_sd_prob']:.4f} prob). Single draw BS = {r['single_draw']['brier']:.5f}, 4-draw prob avg BS = {r['avg_4_prob']['brier']:.5f} (diff = {r['avg_4_prob']['dm_brier_vs_single']['mean']:+.5f}, p = {fmt_p(r['avg_4_prob']['dm_brier_vs_single']['p_value'])}); 4-draw logit avg BS = {r['avg_4_logit']['brier']:.5f} (diff = {r['avg_4_logit']['dm_brier_vs_single']['mean']:+.5f}, p = {fmt_p(r['avg_4_logit']['dm_brier_vs_single']['p_value'])}).")
     a("")
 
     a("### E5. Second Model (M2: Qwen3.8-Max) and M1+M2 Log-Odds Ensemble")
@@ -1869,16 +1417,12 @@ def write_markdown_report(res: dict[str, Any], out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-# ---------------------------------------------------------------------------
-# Main entrypoint
-# ---------------------------------------------------------------------------
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run full statistical analysis per analysis_plan.md")
+    parser = argparse.ArgumentParser(description="Run statistical analysis on exported Kalshi/LLM forecast dataset.")
     parser.add_argument("--data-dir", default="data", help="Directory containing exported CSVs and JSONL files")
     parser.add_argument("--outcomes", choices=["real", "permuted"], default="real", help="Which exported dataset to analyze")
     parser.add_argument("--sample", choices=["A", "B", "all"], default="A", help="Sample window to analyze (default: A)")
-    parser.add_argument("--out-dir", default="results", help="Output directory for JSON, Markdown report, and figures")
+    parser.add_argument("--out-dir", default="results", help="Output directory for JSON, Markdown summary, and figures")
     parser.add_argument("--no-plots", action="store_true", help="Skip generating PNG figures")
     args = parser.parse_args()
 
@@ -1895,20 +1439,20 @@ def main() -> None:
     print("Running descriptives & missingness...")
     descriptives = compute_descriptives(df, flow)
 
-    print("Running H1 (Primary encompassing regression + LODO-CV + power)...")
+    print("Running H1 (encompassing regression, LODO-CV, power)...")
     m1_blind_df = df[valid_mask(df, "M1", "blind")].copy()
     h1 = run_h1(m1_blind_df, run_cv=True, run_wcb=False)
 
-    print("Running H2 (Paired Diebold-Mariano tests, Holm-adjusted)...")
+    print("Running H2 (paired Diebold-Mariano tests, Holm-adjusted)...")
     h2 = run_h2(df, model_key="M1")
 
-    print("Running H5 (Market calibration + LODO-CV recalibrated market)...")
+    print("Running H5 (market calibration & LODO-CV recalibrated market)...")
     h5 = run_h5(df)
 
-    print("Running Robustness checks (§8, incl. 9,999 score wild cluster bootstraps)...")
+    print("Running robustness checks (incl. 9,999 wild cluster bootstraps)...")
     rob = run_robustness(df, h1)
 
-    print("Running Exploratory analyses E1-E5 (§9)...")
+    print("Running exploratory analyses E1-E5...")
     e1 = run_e1_betting(df, model_key="M1", n_boot=2000, seed=SEED)
     e2 = run_e2_heterogeneity(df)
     e3 = run_e3_lead_time(df)
@@ -1940,18 +1484,16 @@ def main() -> None:
     write_markdown_report(results, md_path)
 
     if not args.no_plots:
-        print("Generating presentation figures...")
+        print("Generating figures...")
         set_plot_style()
-        plot_fig2_lead_time(e3, fig_dir)
-        plot_fig4_scores_comparison(h2, h5, e5, fig_dir)
-        plot_fig5_robustness_and_heterogeneity(h1, rob, e2, e5, fig_dir)
-        plot_fig6_betting_comparison(e1, fig_dir)
+        plot_lead_time(e3, fig_dir)
+        plot_scores_comparison(h2, e5, fig_dir)
+        plot_robustness_and_heterogeneity(h1, rob, e2, e5, fig_dir)
+        plot_betting_comparison(e1, fig_dir)
 
-    print(f"\nDone! Wrote:")
-    print(f"  - {md_path}")
-    print(f"  - {json_path}")
+    print(f"\nWrote {md_path} and {json_path}.")
     if not args.no_plots:
-        print(f"  - {fig_dir}/fig1..fig6.png")
+        print(f"Saved figures to {fig_dir}/.")
 
 
 if __name__ == "__main__":

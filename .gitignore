@@ -7,11 +7,28 @@ __pycache__/
 # macOS
 .DS_Store
 
-# Papers, drafts, and local outputs
+# LaTeX sources & build artifacts
+*.tex
+*.aux
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.vrb
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+
+# Local PDFs, drafts, and old outputs (keep compiled deliverables in report/ and slides/)
 *.pdf
+!report/*.pdf
+!slides/*.pdf
 report_draft.md
-results/
 results_permuted/
+results/figures/fig*.png
 
 # Secrets / env files
 .env

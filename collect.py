@@ -62,10 +62,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-# --------------------------------------------------------------------------
-# Settings fixed by the analysis plan. Change them only before freezing the
-# plan, and record any change there.
-# --------------------------------------------------------------------------
+# Project settings (matching analysis_plan.md)
 
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 
@@ -96,17 +93,13 @@ RETEST_EXTRA_DRAWS = 3
 MAX_ATTEMPTS = 3            # 1 call + 2 retries (sec. 4.3)
 PERMUTATION_SEED = 20261201  # sec. 10
 
-# --------------------------------------------------------------------------
-# Models (sec. 4.1). Add or edit entries here; choose them with --models.
-# `training_cutoff` must be filled in from the provider's documentation; the
-# script refuses to forecast any game on or before that date.
-# --------------------------------------------------------------------------
+# Model configurations (select via --models). The script refuses to forecast
+# any game on or before a model's training_cutoff.
 
-PARATERA_BASE_URL = "https://llmapi.paratera.com/v1"  # OpenAI-compatible gateway
+PARATERA_BASE_URL = "https://llmapi.paratera.com/v1"
 
 MODELS = {
-    # Primary model: a dated snapshot ("0813"), so the weights are fixed and
-    # its training data cannot reach past its release date.
+    # Primary model: dated snapshot ("0813") with fixed weights.
     "M1": {
         "provider": "openai_compatible",
         "base_url": PARATERA_BASE_URL,
@@ -115,16 +108,13 @@ MODELS = {
         "temperature": None,      # provider default; sampling noise is measured in E4
         "max_tokens": 8192,       # room for reasoning; a cut-off answer is retried
         "json_mode": True,        # set False if the gateway rejects response_format
-        # Upper bound on the training cutoff = release date of the snapshot
-        # (Paratera model page: 发布日期 2026-08-13 13:20:47).
+        # Upper bound on training cutoff from Paratera model page release date.
         "training_cutoff": "2026-08-13",
         "currency": "CNY",        # Paratera list prices, per million tokens
         "usd_per_mtok_in": 9.00,
         "usd_per_mtok_out": 27.00,
     },
-    # Second family for E5. Release date from the Paratera model page
-    # (发布日期 2026-08-03). Not a dated snapshot: re-check that date when the
-    # collection is finished and report it.
+    # Second model family for E5 (release date from Paratera model page).
     "M2": {
         "provider": "openai_compatible",
         "base_url": PARATERA_BASE_URL,
@@ -138,23 +128,20 @@ MODELS = {
         "usd_per_mtok_in": 12.00,
         "usd_per_mtok_out": 36.00,
     },
-    # Claude, if you ever get an Anthropic API key (ANTHROPIC_API_KEY).
+    # Optional Claude configuration (requires ANTHROPIC_API_KEY).
     "C1": {
         "provider": "anthropic",
         "model": "claude-opus-5-5",
         "effort": "medium",
-        # Server-side refusal fallback. A response served by another model is
-        # flagged (fallback_used) and excluded from the primary analysis.
+        # Server-side refusal fallback; flagged via fallback_used and excluded from primary analysis.
         "fallbacks": True,
-        "training_cutoff": "2026-06-30",  # VERIFY on Anthropic's models page
+        "training_cutoff": "2026-06-30",
         "usd_per_mtok_in": 4.00,
         "usd_per_mtok_out": 20.00,
     },
 }
 
-# --------------------------------------------------------------------------
-# Prompts (Appendix A of the plan). Do not edit after the first real call.
-# --------------------------------------------------------------------------
+# Prompts (Appendix A of analysis_plan.md)
 
 SYSTEM_PROMPT = (
     "You are a careful forecaster. You will be asked for the probability that a "
@@ -188,9 +175,7 @@ OUTPUT_SCHEMA = {
     "additionalProperties": False,
 }
 
-# --------------------------------------------------------------------------
-# Small helpers
-# --------------------------------------------------------------------------
+# Helpers
 
 UTC = timezone.utc
 
@@ -252,9 +237,7 @@ class JsonlStore:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-# --------------------------------------------------------------------------
 # Kalshi public API
-# --------------------------------------------------------------------------
 
 
 class Kalshi:
@@ -276,7 +259,7 @@ class Kalshi:
                 self.last = time.monotonic()
                 self.n_requests += 1
             req = urllib.request.Request(
-                url, headers={"Accept": "application/json", "User-Agent": "course-project-collector/1.0"}
+                url, headers={"Accept": "application/json", "User-Agent": "llm-forecast-encompassing/1.0"}
             )
             try:
                 with urllib.request.urlopen(req, timeout=30) as resp:
@@ -363,9 +346,7 @@ def is_tie_market(m: dict) -> bool:
     return m["ticker"].upper().endswith("-TIE") or (m.get("yes_sub_title") or "").strip().lower() in {"tie", "draw"}
 
 
-# --------------------------------------------------------------------------
 # Stage 1: markets
-# --------------------------------------------------------------------------
 
 
 def stage_markets(args) -> None:
@@ -516,9 +497,7 @@ def examine_event(kx, series, league, group, ev, T, mkts):
     return row, outcome
 
 
-# --------------------------------------------------------------------------
 # Stage 2: check-times
-# --------------------------------------------------------------------------
 
 
 def stage_check_times(args) -> None:
@@ -540,9 +519,7 @@ def stage_check_times(args) -> None:
         print(f"{g['series']:16s} {name[:40]:40s} {iso(T):20s} {iso(T - timedelta(hours=3)):20s}")
 
 
-# --------------------------------------------------------------------------
 # Stage 3: forecast
-# --------------------------------------------------------------------------
 
 
 def build_prompt(g: dict, condition: str) -> str:
@@ -825,9 +802,7 @@ def stage_forecast(args) -> None:
     print(f"\nFinished: {dict(counts)}. Run `collect.py cost` for token use.")
 
 
-# --------------------------------------------------------------------------
 # Stage 4: cost
-# --------------------------------------------------------------------------
 
 
 def stage_cost(args) -> None:
@@ -860,9 +835,7 @@ def stage_cost(args) -> None:
             print(f"   {fb} calls were answered by a fallback model (excluded from the primary analysis)")
 
 
-# --------------------------------------------------------------------------
 # Stage 5: export
-# --------------------------------------------------------------------------
 
 GAME_COLS = [
     "event_ticker", "market_ticker", "series", "league_group", "T_ref", "t_star", "date", "sample",
@@ -944,9 +917,6 @@ def stage_export(args) -> None:
             "real": "Real outcomes. Use only after freezing the analysis plan.",
             "none": "No outcome column."}[args.outcomes]
     print(f"\nWrote {out_path} ({len(analyzed)} games). {note}\nWrote {long_path} ({len(forecasts)} calls).")
-
-
-# --------------------------------------------------------------------------
 
 
 def main() -> None:
